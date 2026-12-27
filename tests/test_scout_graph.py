@@ -10,7 +10,7 @@ not the LangGraph install.
 The database end-to-end test runs only when the SQLite database file exists,
 otherwise it is skipped. On the Mac, with .env loaded, it runs the
 real graph for Sinner vs Alcaraz Hard and checks the known Week 4
-Step 2 numbers: favorite Jannik Sinner, calibrated 0.5847, blended
+Step 2 numbers: favorite Jannik Sinner, calibrated 0.5819, blended
 0.6698, verifier ok. If that check fails, the graph must not be
 trusted yet. On the Mac the real LangGraph path must be used; the
 test prints used_langgraph in the failure message so a fallback
@@ -167,8 +167,8 @@ def test_graph_sinner_alcaraz_hard_end_to_end():
         final = run_scout_graph(conn, "Jannik Sinner vs Carlos Alcaraz Hard")
     assert final.get("error") is None, final
     assert final["verification"]["ok"] is True, final["verification"]
-    assert "0.5847" in final["final_text"]
-    assert "0.6053" in final["final_text"]
+    assert "0.5819" in final["final_text"]
+    assert "0.6018" in final["final_text"]
     assert "Jannik Sinner" in final["final_text"]
     # On the Mac, the real LangGraph path must be the one that
     # passed. A fallback pass here would be a false pass for Step 3.
@@ -184,5 +184,5 @@ def test_graph_chinese_hard_end_to_end():
         final = run_scout_graph(conn, "Jannik Sinner 对 Carlos Alcaraz 硬地谁是热门")
     assert final.get("error") is None, final
     assert "场地修正" in final["final_text"]
-    assert "0.5847" in final["final_text"]
+    assert "0.5819" in final["final_text"]
     assert final["_used_langgraph"] is True, "expected real LangGraph on Mac, got fallback"

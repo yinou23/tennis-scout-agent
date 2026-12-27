@@ -18,6 +18,9 @@ Endpoints:
     Success, HTTP 200, returns:
       question, final_text, planner_source, plan, verification,
       llm_model, graph_used_langgraph, summary.
+    Body may carry "tour": "wta" to serve the WTA database
+    (wta_* tables, data as of 2026-11-16); anything else is
+    ATP. The response echoes the tour served.
     Week 9 Step 3: summary is build_summary(report) from
     scripts/summary.py, or None when the graph state has no
     report. It is the same numbers as final_text, copied
@@ -40,7 +43,9 @@ Endpoints:
     matches from the Polymarket Gamma events feed. A match
     with no usable price is still listed, with polymarket
     None. Never raises; an empty list means no usable
-    upcoming match, not an error.
+    upcoming match, not an error. Query ?tour=wta returns
+    the WTA strip (both players checked against the WTA
+    player table); ?tour=atp (default) the ATP strip.
     Failure, HTTP 422, returns:
       error, planner_source, plan, verification, with NO
       final_text presented as a report. A failed planner, a
@@ -145,31 +150,50 @@ def _build_summary(report):
         return None
 
 
-def _get_market_odds(player_a, player_b):
+def _get_market_odds(player_a, player_b, tour="atp"):
     """Return get_market_odds(...), or both venues None on failure."""
     try:
         from market_odds import get_market_odds
     except ImportError:
         return {"polymarket": None, "kalshi": None}
     try:
-        return get_market_odds(player_a, player_b)
+        return get_market_odds(player_a, player_b, tour=tour)
     except Exception:
         return {"polymarket": None, "kalshi": None}
 
 
-def _get_upcoming_matches():
+def _get_upcoming_matches(tour="atp"):
     """Return get_upcoming_matches(...), or [] on failure.
 
     The import is done here, not at module top, so a missing
     upcoming_matches module does not break the other
     endpoints. A lookup failure is never an endpoint failure,
     it only means the strip shows no upcoming match.
+
+    For tour=wta the Gamma feed carries no WTA/ATP label,
+    so both players are checked against the WTA player
+    table (find_players on the WTA connection) and only a
+    match whose players both resolve there is returned.
+    The connection is opened here and closed before return,
+    so no connection is held across requests.
     """
     try:
+        from db import normalize_tour
         from upcoming_matches import get_upcoming_matches
     except ImportError:
         return []
     try:
+        if normalize_tour(tour) == "wta":
+            from db import get_connection
+            from tennis_tools import find_players
+
+            with get_connection("wta") as conn:
+                def player_filter(player_a, player_b):
+                    return bool(find_players(conn, player_a, "wta")) and bool(
+                        find_players(conn, player_b, "wta")
+                    )
+
+                return get_upcoming_matches(tour="wta", player_filter=player_filter)
         return get_upcoming_matches()
     except Exception:
         return []
@@ -186,20 +210,24 @@ _MARKET_CACHE_TTL_SECONDS = 60.0
 _market_cache = {}
 
 
-def _get_market_odds_cached(player_a, player_b, now=None):
+def _get_market_odds_cached(player_a, player_b, now=None, tour="atp"):
     """Return get_market_odds(...), cached 60 seconds per pair.
 
     now is injectable for tests. The key is case-insensitive, so
-    "Sinner" and "sinner" share one entry.
+    "Sinner" and "sinner" share one entry, and includes the tour,
+    so an ATP pair and a WTA pair never share an entry.
     """
-    key = (player_a.strip().lower(), player_b.strip().lower())
+    from db import normalize_tour
+
+    tour = normalize_tour(tour)
+    key = (tour, player_a.strip().lower(), player_b.strip().lower())
     at = time.monotonic() if now is None else now
     entry = _market_cache.get(key)
     if entry is not None:
         result, cached_at = entry
         if at - cached_at < _MARKET_CACHE_TTL_SECONDS:
             return result
-    result = _get_market_odds(player_a, player_b)
+    result = _get_market_odds(player_a, player_b, tour)
     _market_cache[key] = (result, at)
     return result
 
@@ -214,20 +242,25 @@ _MATCHES_CACHE_TTL_SECONDS = 300.0
 _matches_cache = {}
 
 
-def _get_upcoming_matches_cached(now=None):
+def _get_upcoming_matches_cached(now=None, tour="atp"):
     """Return _get_upcoming_matches(), cached 5 minutes.
 
     now is injectable for tests. Returns the cached list when
     it is younger than the TTL, else refetches and stores it.
+    The cache key includes the tour, so ATP and WTA strips
+    never share an entry.
     """
+    from db import normalize_tour
+
+    tour = normalize_tour(tour)
     at = time.monotonic() if now is None else now
-    entry = _matches_cache.get("matches")
+    entry = _matches_cache.get(tour)
     if entry is not None:
         result, cached_at = entry
         if at - cached_at < _MATCHES_CACHE_TTL_SECONDS:
             return result
-    result = _get_upcoming_matches()
-    _matches_cache["matches"] = (result, at)
+    result = _get_upcoming_matches(tour)
+    _matches_cache[tour] = (result, at)
     return result
 
 
@@ -301,7 +334,7 @@ def _rule_match_plan(question, context):
     return {"tool": "match", "player_a": a, "player_b": b, "surface": s or None}
 
 
-def _build_template_report(question, plan, context):
+def _build_template_report(question, plan, context, tour="atp"):
     """Build the deterministic templated report for a match plan.
 
     No LLM call: build_scout_report runs database queries only,
@@ -311,15 +344,18 @@ def _build_template_report(question, plan, context):
     this same report with the LLM on demand. The imports are
     lazy, same as the rest of this file, so tests can patch
     scout_report.build_scout_report and db.get_connection.
+
+    tour selects the database's tour: "atp" (default) or "wta".
     """
     try:
-        from db import get_connection
+        from db import get_connection, normalize_tour
     except ImportError as exc:
         return None, f"db_helper_not_installed:{exc}"
     try:
         from scout_report import build_scout_report
     except ImportError as exc:
         return None, f"report_builder_not_installed:{exc}"
+    tour = normalize_tour(tour)
     plan = plan or {}
     context = context or {}
     player_a = (plan.get("player_a") or context.get("player_a") or "").strip() or None
@@ -328,8 +364,8 @@ def _build_template_report(question, plan, context):
     if not player_a or not player_b:
         return None, "missing_players"
     try:
-        with get_connection() as conn:
-            report = build_scout_report(conn, player_a, player_b, surface, question)
+        with get_connection(tour) as conn:
+            report = build_scout_report(conn, player_a, player_b, surface, question, tour)
     except Exception as exc:  # noqa: BLE001 - API must report, not crash
         return None, f"runner_failed:{type(exc).__name__}:{exc}"
     if not isinstance(report, dict) or "error" in report:
@@ -377,19 +413,33 @@ def _is_chinese(text):
         return any("\u4e00" <= ch <= "\u9fff" for ch in (text or ""))
 
 
-def default_report_runner(question):
+def default_report_runner(question, tour="atp"):
     """Run the real full graph for one question, return final_state."""
     try:
-        from db import get_connection
+        from db import get_connection, normalize_tour
     except ImportError as exc:
         return {"error": f"db_helper_not_installed:{exc}", "question": question}
     try:
         from full_graph import run_full_graph
     except ImportError as exc:
         return {"error": f"full_graph_not_installed:{exc}", "question": question}
+    tour = normalize_tour(tour)
     try:
-        with get_connection() as conn:
-            final_state = run_full_graph(conn, question, thread_id=f"api-{uuid.uuid4().hex}")
+        from functools import partial
+
+        from scout_report import build_scout_report
+
+        report_builder = partial(build_scout_report, tour=tour)
+    except ImportError as exc:
+        return {"error": f"report_builder_not_installed:{exc}", "question": question}
+    try:
+        with get_connection(tour) as conn:
+            final_state = run_full_graph(
+                conn,
+                question,
+                thread_id=f"api-{uuid.uuid4().hex}",
+                report_builder=report_builder,
+            )
     except Exception as exc:  # noqa: BLE001 - API must report, not crash, on a runner failure
         return {"error": f"runner_failed:{type(exc).__name__}:{exc}", "question": question}
     final_state = dict(final_state)
@@ -397,28 +447,41 @@ def default_report_runner(question):
     return final_state
 
 
-def default_report_runner_with_plan(question, plan):
+def default_report_runner_with_plan(question, plan, tour="atp"):
     """Run the real full graph with a precomputed match plan.
 
     The router already classified the question and built the
     plan, so the graph's planner node returns it instead of
     planning a second time. Used only for kind "match".
+    tour selects the database's tour; the report builder is
+    bound to that tour so the analyst node reads the right
+    database.
     """
     try:
-        from db import get_connection
+        from db import get_connection, normalize_tour
     except ImportError as exc:
         return {"error": f"db_helper_not_installed:{exc}", "question": question}
     try:
         from full_graph import run_full_graph
     except ImportError as exc:
         return {"error": f"full_graph_not_installed:{exc}", "question": question}
+    tour = normalize_tour(tour)
     try:
-        with get_connection() as conn:
+        from functools import partial
+
+        from scout_report import build_scout_report
+
+        report_builder = partial(build_scout_report, tour=tour)
+    except ImportError as exc:
+        return {"error": f"report_builder_not_installed:{exc}", "question": question}
+    try:
+        with get_connection(tour) as conn:
             final_state = run_full_graph(
                 conn,
                 question,
                 thread_id=f"api-{uuid.uuid4().hex}",
                 planner_with_source=lambda _q: (plan, "router"),
+                report_builder=report_builder,
             )
     except Exception as exc:  # noqa: BLE001 - API must report, not crash, on a runner failure
         return {"error": f"runner_failed:{type(exc).__name__}:{exc}", "question": question}
@@ -444,6 +507,7 @@ def create_app(graph_runner=None):
             "http://127.0.0.1:3000",
             "http://localhost:3000",
             "https://tennis-scout-agent.pages.dev",
+            "https://tsa.aaau.uk",
         ],
         allow_methods=["GET", "POST"],
         allow_headers=["*"],
@@ -455,6 +519,10 @@ def create_app(graph_runner=None):
         player_a: str | None = None
         player_b: str | None = None
         surface: str | None = None
+        # Tour: "atp" (default) or "wta". Anything else falls
+        # back to ATP, so a bad value can never open an
+        # unexpected database.
+        tour: str | None = None
         # llm=false (default): the fast template report, no LLM
         # call anywhere. The LLM runs only on explicit request:
         # llm=true here, POST /report/text (the Rewrite-with-AI
@@ -473,6 +541,9 @@ def create_app(graph_runner=None):
         question = (request.question or "").strip()
         if not question:
             raise HTTPException(status_code=422, detail={"error": "empty_question"})
+        from db import normalize_tour
+
+        tour = normalize_tour(request.tour)
         context = {
             "player_a": (request.player_a or "").strip() or None,
             "player_b": (request.player_b or "").strip() or None,
@@ -512,8 +583,8 @@ def create_app(graph_runner=None):
                     status_code=422, detail={"error": f"ask_not_installed:{exc}"}
                 ) from exc
             try:
-                with get_connection() as conn:
-                    result = answer_open_question(conn, question, context)
+                with get_connection(tour) as conn:
+                    result = answer_open_question(conn, question, context, tour=tour)
             except Exception as exc:  # noqa: BLE001 - API must report, not crash, on a runner failure
                 raise HTTPException(
                     status_code=422,
@@ -523,14 +594,14 @@ def create_app(graph_runner=None):
                 raise HTTPException(
                     status_code=422, detail={"error": result["error"]}
                 )
-            return {"kind": "answer", "question": question, "text": result["text"], "facts": result["facts"]}
+            return {"kind": "answer", "question": question, "text": result["text"], "facts": result["facts"], "tour": tour}
         # Match prediction: fast path first. With llm=false the
         # template report is returned in about a second, no LLM
         # call, same summary and numbers as the full graph. The
         # full graph below (llm=true, default) adds the LLM
         # rewrite, which costs ~100 seconds.
         if request.llm is False:
-            report, err = _build_template_report(question, plan, context)
+            report, err = _build_template_report(question, plan, context, tour)
             if err is not None:
                 raise HTTPException(
                     status_code=422,
@@ -542,13 +613,14 @@ def create_app(graph_runner=None):
                 raise HTTPException(status_code=status_code, detail=payload)
             payload = dict(payload)
             payload["kind"] = "match"
+            payload["tour"] = tour
             return payload
         # Full graph: run the verified full graph, with the
         # precomputed plan so the graph does not plan twice.
         runner = app.state.graph_runner or default_report_runner
         try:
             if runner is default_report_runner:
-                final_state = default_report_runner_with_plan(question, plan)
+                final_state = default_report_runner_with_plan(question, plan, tour)
             else:
                 final_state = runner(question)
         except Exception as exc:  # noqa: BLE001 - API must report, not crash, on a runner failure
@@ -561,6 +633,7 @@ def create_app(graph_runner=None):
             raise HTTPException(status_code=status_code, detail=payload)
         payload = dict(payload)
         payload["kind"] = "match"
+        payload["tour"] = tour
         return payload
 
     @app.post("/report/text")
@@ -580,6 +653,9 @@ def create_app(graph_runner=None):
         question = (request.question or "").strip()
         if not question:
             raise HTTPException(status_code=422, detail={"error": "empty_question"})
+        from db import normalize_tour
+
+        tour = normalize_tour(request.tour)
         context = {
             "player_a": (request.player_a or "").strip() or None,
             "player_b": (request.player_b or "").strip() or None,
@@ -603,7 +679,7 @@ def create_app(graph_runner=None):
                 status_code=422,
                 detail={"error": "not_a_match", "planner_source": "router", "plan": plan, "verification": {}},
             )
-        report, err = _build_template_report(question, plan, context)
+        report, err = _build_template_report(question, plan, context, tour)
         if err is not None:
             raise HTTPException(
                 status_code=422,
@@ -653,10 +729,11 @@ def create_app(graph_runner=None):
             "plan": plan,
             "kind": "match_text",
             "text_source": "llm",
+            "tour": tour,
         }
 
     @app.get("/market")
-    def market(player_a: str, player_b: str):
+    def market(player_a: str, player_b: str, tour: str = "atp"):
         """Read-only market odds for two players.
 
         Query: /market?player_a=Jannik%20Sinner&player_b=Carlos%20Alcaraz
@@ -666,25 +743,39 @@ def create_app(graph_runner=None):
         failure, and it is never called by /report. Results are
         cached 60 seconds per pair, so a UI polling once a
         minute never pays for a second venue fetch.
+
+        tour selects the Kalshi series (KXATPMATCH vs
+        KXWTAMATCH). Polymarket is tour-agnostic: it searches
+        by surname.
         """
         if not player_a.strip() or not player_b.strip():
             raise HTTPException(status_code=422, detail={"error": "empty_player"})
-        return _get_market_odds_cached(player_a.strip(), player_b.strip())
+        from db import normalize_tour
+
+        tour = normalize_tour(tour)
+        result = _get_market_odds_cached(player_a.strip(), player_b.strip(), tour=tour)
+        return dict(result, tour=tour)
 
     @app.get("/matches")
-    def matches():
+    def matches(tour: str = "atp"):
         """Live upcoming matches for the strip above the dashboard.
 
-        Returns {"matches": [...], "fetched_at": ...}. The list
-        is the soonest 4 match-winner matches from Polymarket,
-        or [] when none is usable. Cached 5 minutes: the strip
-        is fetched once per page load, not polled, and the
-        Gamma feed paging (up to 10 pages) is not re-run on
-        every reload inside the window.
+        Returns {"matches": [...], "fetched_at": ..., "tour": ...}.
+        The list is the soonest 4 match-winner matches from
+        Polymarket, or [] when none is usable. Cached 5 minutes:
+        the strip is fetched once per page load, not polled, and
+        the Gamma feed paging (up to 10 pages) is not re-run on
+        every reload inside the window. tour selects the tour;
+        for WTA both players must resolve in the WTA player
+        table, because the Gamma feed carries no WTA/ATP label.
         """
+        from db import normalize_tour
+
+        tour = normalize_tour(tour)
         return {
-            "matches": _get_upcoming_matches_cached(),
+            "matches": _get_upcoming_matches_cached(tour=tour),
             "fetched_at": datetime.now(timezone.utc).isoformat(),
+            "tour": tour,
         }
 
     return app

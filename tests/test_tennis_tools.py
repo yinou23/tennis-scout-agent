@@ -119,7 +119,7 @@ def test_sinner_form_is_sane():
         result = get_player_form(conn, "Jannik Sinner")
     assert result is not None
     assert not result.get("ambiguous")
-    assert result["anchor_date"] == "2026-11-16"
+    assert result["anchor_date"] == "2026-12-07"
     win = result["win_form"]
     assert 1 <= win["last10_n"] <= 10
     assert 0.0 <= win["last10_pct"] <= 1.0
@@ -253,10 +253,10 @@ def test_sinner_retirement_descriptor_is_consistent():
     else:
         assert ret["days_since_last_retirement"] >= 0
         assert ret["matches_since_last_retirement"] >= 0
-        # Anchor is 2026-11-16, days since must match the date.
+        # Anchor is 2026-12-07, days since must match the date.
         from datetime import date
 
-        anchor = date(2026, 11, 16)
+        anchor = date(2026, 12, 7)
         last_ret = date.fromisoformat(ret["last_retirement_date"])
         assert (anchor - last_ret).days == ret["days_since_last_retirement"]
         if ret["last_match_was_retirement"]:
@@ -353,15 +353,15 @@ def test_sinner_alcaraz_hard_probability():
 
 @pytest.mark.skipif(not get_sqlite_path().exists(), reason="SQLite database file not found; set SQLITE_PATH or build it with scripts/pg_to_sqlite.py")
 def test_sinner_alcaraz_overall_probability():
-    # Overall only: Sinner 2300.0 vs Alcaraz 2218.4, diff 81.6.
-    # Blended prob about 0.6152, calibrated about 0.5928.
+    # Overall only: Sinner 2300.0 vs Alcaraz 2221.3, diff 78.7.
+    # Blended prob about 0.6114, calibrated about 0.5896.
 
     from tennis_tools import get_match_probability
 
     with get_connection() as conn:
         result = get_match_probability(conn, "Jannik Sinner", "Carlos Alcaraz", None)
-    assert abs(result["prob_a_blended"] - 0.6152) < 0.001
-    assert abs(result["prob_a_calibrated"] - 0.5928) < 0.001
+    assert abs(result["prob_a_blended"] - 0.6114) < 0.001
+    assert abs(result["prob_a_calibrated"] - 0.5896) < 0.001
     assert result["favorite"] == "Jannik Sinner"
 
 

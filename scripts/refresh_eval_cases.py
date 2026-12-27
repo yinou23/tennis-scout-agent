@@ -17,9 +17,9 @@ This script is the deliberate path, used only for a DATA refresh
      tools are the same validated code; only the data moved.
   2. Before writing, the operator must spot-check actual values
      against independent SQL (e.g. atp_elo_current, direct H2H
-     counts). The 2026-11-16 refresh was verified this way:
+     counts). The 2026-12-07 refresh was verified this way:
      Sinner Elo 2300.0 / 464 matches, Medvedev-Rublev H2H 10
-     (8-2), Alcaraz Hard 185-46, all confirmed by direct SQL.
+     (8-2), Alcaraz Hard 187-46, all confirmed by direct SQL.
   3. It preserves the case structure exactly: only the values of
      keys already present in each case's expected dict are updated
      (recursing into nested dicts). No keys are added or removed.
@@ -53,8 +53,8 @@ from tennis_tools import (  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CASES_PATH = REPO_ROOT / "eval" / "cases.jsonl"
-NEW_DATA_AS_OF = "2026-11-16"
-OLD_DATA_AS_OF = "2026-05-25"
+NEW_DATA_AS_OF = "2026-12-07"
+OLD_DATA_AS_OF = "2026-11-30"
 
 
 def _refresh_expected(old_expected, actual):

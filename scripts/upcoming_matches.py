@@ -49,6 +49,25 @@ matches, and a Challenger listed as "City Open" would slip
 through. The strip would rather show fewer matches than a
 Challenger, so the rule errs toward exclusion.
 
+WTA (added Dec 27, 2026): the same keyword rule applies,
+but the feed carries NO signal that distinguishes a WTA
+match from an ATP match at a shared-name event: verified
+live Dec 27, the WTA French Open match event slug is
+"french-open-sabalenka-vs-swiatek" (no "wta-" prefix), and
+the Nov 15 claim that every slug starts with "atp-" is
+stale anyway (the Dec 27 feed is dominated by "itf-" and
+"utr-" slugs). So a WTA strip cannot be built from names
+alone: get_upcoming_matches(tour="wta") takes a
+player_filter callable (both players must resolve in the
+WTA player table, supplied by the API layer) as the real
+discriminator, with _is_wta_tour_level as the level
+prefilter. Without a player_filter the WTA strip is a
+keyword guess only and may include ATP matches at
+shared-name events; the API layer always passes one. No
+live WTA tour match exists in the feed right now
+(off-season, next matches early January 2027), so the
+WTA strip path is verified by mocked tests, not live.
+
 Rules, non-negotiable:
   - Read-only. No API key, no wallet, no trading.
   - No caching to disk, no storing in a database.
@@ -126,6 +145,13 @@ _ATP_TEAM_EXCLUSIONS = (
     "davis cup", "laver cup", "united cup", "hopman cup",
     "billie jean", "wta",
 )
+# Same exclusions for WTA, minus "wta" itself: a tournament
+# literally named "WTA ..." is a WTA event, and the player
+# filter (not the name) is what separates the tours.
+_WTA_TEAM_EXCLUSIONS = (
+    "davis cup", "laver cup", "united cup", "hopman cup",
+    "billie jean",
+)
 _ITF_CODE_RE = re.compile(r"^[WM]\d+", re.IGNORECASE)
 
 
@@ -146,6 +172,32 @@ def _is_atp_tour_level(tournament):
     if _ITF_CODE_RE.match(name):
         return False
     if any(ex in name for ex in _ATP_TEAM_EXCLUSIONS):
+        return False
+    if name in _ATP_SLAMS_BY_NAME:
+        return True
+    return any(kw in name for kw in _ATP_LEVEL_KEYWORDS)
+
+
+def _is_wta_tour_level(tournament):
+    """True when the tournament name is a WTA Tour event, 250+.
+
+    Same keyword rule as _is_atp_tour_level, with the WTA
+    team exclusions (Davis Cup, Laver Cup, United Cup,
+    Hopman Cup, Billie Jean King Cup). A tournament named
+    "WTA ..." passes here, unlike in the ATP rule. This
+    alone cannot separate the tours at shared-name events
+    (Australian Open, Madrid Open, ...): the Gamma feed
+    carries no WTA/ATP label, so the caller must also pass
+    a player_filter that checks both players against the
+    WTA player table. Without one, an ATP match at a
+    shared-name event passes this filter.
+    """
+    if not isinstance(tournament, str) or not tournament.strip():
+        return False
+    name = tournament.strip().lower()
+    if _ITF_CODE_RE.match(name):
+        return False
+    if any(ex in name for ex in _WTA_TEAM_EXCLUSIONS):
         return False
     if name in _ATP_SLAMS_BY_NAME:
         return True
@@ -246,8 +298,16 @@ def _safe_fetch_page(args):
         return None
 
 
-def get_upcoming_matches(http_get=None, limit=MAX_MATCHES, now=None):
+def get_upcoming_matches(http_get=None, limit=MAX_MATCHES, now=None, tour="atp", player_filter=None):
     """Return the soonest upcoming match-winner matches.
+
+    tour selects the tour: "atp" (default) or "wta". For WTA,
+    player_filter is a callable (player_a, player_b) -> bool
+    that returns True only when both players are WTA players
+    (the API layer checks the WTA player table); without it
+    the WTA strip is a keyword guess and may include ATP
+    matches at shared-name events. player_filter is ignored
+    for ATP.
 
     Returns a list of at most `limit` dicts, soonest first:
       {
@@ -273,6 +333,10 @@ def get_upcoming_matches(http_get=None, limit=MAX_MATCHES, now=None):
         http_get = _default_http_get
     if now is None:
         now = datetime.now(timezone.utc)
+    from db import normalize_tour
+
+    tour = normalize_tour(tour)
+    is_tour_level = _is_wta_tour_level if tour == "wta" else _is_atp_tour_level
     try:
         events = _fetch_gamma_pages(http_get, _MAX_GAMMA_PAGES)
         if not isinstance(events, list):
@@ -288,8 +352,14 @@ def get_upcoming_matches(http_get=None, limit=MAX_MATCHES, now=None):
             if parsed is None:
                 continue
             tournament, player_a, player_b = parsed
-            if not _is_atp_tour_level(tournament):
+            if not is_tour_level(tournament):
                 continue
+            if tour == "wta" and player_filter is not None:
+                try:
+                    if not player_filter(player_a, player_b):
+                        continue
+                except Exception:
+                    continue
             match = None
             for market in event.get("markets") or []:
                 if not isinstance(market, dict):

@@ -48,7 +48,7 @@ def build_ask_prompt(question, context_text):
         "lists with - or *.\n"
         "- Keep the answer focused and concise. " + lang_line + "\n\n"
         "Database facts (verified, from the match database, the Elo model, and the betting markets; "
-        "data as of 2026-11-16, market prices are live):\n"
+        "data as of 2026-12-07, market prices are live):\n"
         + context_text
         + "\n\nQuestion: "
         + question
@@ -56,19 +56,21 @@ def build_ask_prompt(question, context_text):
     )
 
 
-def answer_open_question(conn, question, context=None, api_key=None, model=None):
+def answer_open_question(conn, question, context=None, api_key=None, model=None, tour="atp"):
     """Answer an open-ended tennis question. Returns a dict.
 
     Returns {"text": ..., "facts": {...}} on success, or
     {"error": ...} when the LLM call fails or no key is set.
     The facts are the retrieved database numbers, so the caller
     can show what came from the database.
+
+    tour selects the database's tour: "atp" (default) or "wta".
     """
     if api_key is None:
         api_key = os.environ.get("LLM_API_KEY") or os.environ.get("GEMINI_API_KEY")
     if not api_key:
         return {"error": "no_key"}
-    facts = retrieve_facts(conn, question, context)
+    facts = retrieve_facts(conn, question, context, tour)
     prompt = build_ask_prompt(question, facts["context_text"])
     try:
         from llm_client import call_gemini_text

@@ -340,7 +340,7 @@ def test_matches_endpoint_returns_list(monkeypatch):
         "start_time": "2026-11-10T00:06:26Z",
         "polymarket": {"prob_a": 0.485, "prob_b": 0.515, "volume": 1200.0},
     }]
-    monkeypatch.setattr(api, "_get_upcoming_matches", lambda: fixed)
+    monkeypatch.setattr(api, "_get_upcoming_matches", lambda tour="atp": fixed)
     client = TestClient(api.create_app())
     res = client.get("/matches")
     assert res.status_code == 200

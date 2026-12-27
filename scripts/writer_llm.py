@@ -22,7 +22,7 @@ Prompt rules, enforced by the verifier, not just by trust:
   - Do not add any number not in the template. That includes
     generic numbers like 0.5, 50 percent, section numbers,
     tool numbers, years, and dates, except dates already in the
-    template (data as of 2026-11-16 and retirement dates).
+    template (data as of 2026-12-07 and retirement dates).
   - Do not number sections. Write section headings as words only.
   - Keep the correction tags on the final probability line
     exactly as in the template, in the same language as the report.
@@ -129,7 +129,10 @@ from scout_graph import (  # noqa: E402
     _analyst_node_factory,
     _planner_node_factory,
 )
-from scout_report import ALLOWED_PARAMETERS, build_scout_report  # noqa: E402
+from scout_report import (  # noqa: E402
+    allowed_parameters_for_date,
+    build_scout_report,
+)
 try:
     from planner import parse_question as _default_parse_question
 except ImportError:
@@ -299,7 +302,8 @@ def verify_llm_report(llm_text, templated_report):
 
     Checks:
       1. Every number in llm_text is in templated values or in
-         ALLOWED_PARAMETERS. Any other number is unexpected.
+         the allowed parameters for the report's data-as-of
+         date. Any other number is unexpected.
       2. Every required number appears in llm_text.
       3. Calibration tag is present. Surface tag is present exactly
          when templated_report["surface_applied"] is true.
@@ -313,7 +317,13 @@ def verify_llm_report(llm_text, templated_report):
             "missing_required": [],
             "tag_error": "empty_llm_text",
         }
-    allowed = set(templated_report.get("values", [])) | ALLOWED_PARAMETERS
+    # The allowed date parts follow the report's own data_as_of
+    # (ATP 2026-12-07 allows "12"/"07", WTA 2026-11-16 allows
+    # "11"/"16"); the module ALLOWED_PARAMETERS keeps the ATP
+    # set, so a WTA report must not be checked against it.
+    allowed = set(templated_report.get("values", [])) | allowed_parameters_for_date(
+        templated_report.get("data_as_of")
+    )
     found = _NUMBER_RE.findall(llm_text)
     unexpected = []
     for num in found:

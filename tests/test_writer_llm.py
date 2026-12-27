@@ -46,7 +46,7 @@ def _fake_templated_report():
             "Elo: Jannik Sinner overall 2300.0, Hard blended 2251.7; "
             "Carlos Alcaraz overall 2218.4, Hard blended 2177.4. "
             "Head-to-head: 17 meetings, Jannik Sinner 7 wins, Carlos Alcaraz 10 wins. "
-            "Data as of 2026-11-16, not live."
+            "Data as of 2026-12-07, not live."
         ),
         "values": [
             "0.5847", "0.4153", "0.6053", "0.3947",
@@ -79,7 +79,7 @@ def _correct_llm_text():
         "Elo: Jannik Sinner overall 2300.0, Hard blended 2251.7; "
         "Carlos Alcaraz overall 2218.4, Hard blended 2177.4. "
         "Head-to-head: 17 meetings, Jannik Sinner 7 wins, Carlos Alcaraz 10 wins. "
-        "Data as of 2026-11-16, not live."
+        "Data as of 2026-12-07, not live."
     )
 
 
@@ -228,13 +228,13 @@ def test_llm_graph_hard_end_to_end_with_fake_writer():
             llm_writer_func=lambda report, question: {
                 "text": (
                     "Jannik Sinner is the favorite on Hard. "
-                    "Final probability (calibrated): Jannik Sinner 0.5847, Carlos Alcaraz 0.4153 "
+                    "Final probability (calibrated): Jannik Sinner 0.5819, Carlos Alcaraz 0.4181 "
                     "[Surface blend: Hard, prior=100] [Calibration: a=0.8] "
-                    "Blended probability was Jannik Sinner 0.6053, Carlos Alcaraz 0.3947. "
+                    "Blended probability was Jannik Sinner 0.6018, Carlos Alcaraz 0.3982. "
                     "Elo: Jannik Sinner overall 2300.0, Hard blended 2251.7; "
-                    "Carlos Alcaraz overall 2218.4, Hard blended 2177.4. "
+                    "Carlos Alcaraz overall 2221.3, Hard blended 2179.9. "
                     "Head-to-head: 17 meetings, Jannik Sinner 7 wins, Carlos Alcaraz 10 wins. "
-                    "Data as of 2026-11-16, not live."
+                    "Data as of 2026-12-07, not live."
                 ),
                 "model": "fake",
                 "source": "llm",
@@ -242,5 +242,5 @@ def test_llm_graph_hard_end_to_end_with_fake_writer():
         )
     assert final.get("error") is None, final
     assert final["verification"]["ok"] is True, final["verification"]
-    assert "0.5847" in final["final_text"]
+    assert "0.5819" in final["final_text"]
     assert final["_used_langgraph"] is True, "expected real LangGraph on Mac, got fallback"

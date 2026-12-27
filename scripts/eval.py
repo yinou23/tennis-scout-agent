@@ -33,6 +33,11 @@ Case format, one JSON object per line in eval/cases.jsonl:
    "expected": {"favorite": "Jannik Sinner",
                 "prob_a_calibrated": 0.6378, ...}}
   Types: match, elo, form, h2h, surface, ambiguous, unknown.
+  A case may carry "tour": "wta" to run against the WTA
+  database (eval/cases-wta.jsonl, data as of 2026-11-16);
+  without it, or with "atp", the case runs against ATP.
+  The --tour flag sets the default tour for cases that do
+  not name one.
   For match, expected may include favorite, prob_a_calibrated,
   prob_b_calibrated, prob_a_blended, prob_b_blended,
   h2h_total, h2h_wins_a, h2h_wins_b, h2h_surface, and
@@ -73,7 +78,7 @@ Failure log:
 
 Expected values and data-as-of:
   All expected values in cases.jsonl are a snapshot of the
-  database at data-as-of 2026-11-16, the same snapshot used
+  database at data-as-of 2026-12-07, the same snapshot used
   in Weeks 2 to 4. If the database is re-imported with newer
   data, expected values must be re-verified and updated
   deliberately, with a note in the case file, never silently
@@ -145,13 +150,13 @@ def _check(expected, actual, prefix, failures):
                 failures.append({"check": path, "expected": exp_value, "actual": act_value})
 
 
-def _check_match(conn, case, failures):
+def _check_match(conn, case, failures, tour="atp"):
     question = case.get("question", "")
     plan = parse_question(question)
     if plan is None or plan.get("tool") != "match":
         failures.append({"check": "plan", "expected": "match plan", "actual": plan})
         return None
-    report = build_scout_report(conn, plan["player_a"], plan["player_b"], plan.get("surface"), question)
+    report = build_scout_report(conn, plan["player_a"], plan["player_b"], plan.get("surface"), question, tour)
     if not isinstance(report, dict) or "error" in report:
         failures.append({"check": "report", "expected": "no error", "actual": report})
         return report
@@ -192,41 +197,75 @@ def _check_match(conn, case, failures):
     return report
 
 
-def run_case(conn, case):
-    """Run one case, return {"id": ..., "passed": bool, "failures": [...]}."""
+def _conn_tour(conn):
+    """Return "wta" if conn is the WTA database, else "atp".
+
+    The two databases have disjoint table prefixes, so the
+    presence of wta_elo_current identifies the WTA database.
+    A connection that cannot be probed is treated as ATP.
+    """
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT 1 FROM sqlite_master "
+            "WHERE type='table' AND name='wta_elo_current' LIMIT 1"
+        )
+        return "wta" if cur.fetchone() else "atp"
+    except Exception:  # noqa: BLE001 - an unprobable connection is ATP
+        return "atp"
+
+
+def run_case(conn, case, tour="atp"):
+    """Run one case, return {"id": ..., "passed": bool, "failures": [...]}.
+
+    tour is the default tour; a case-level "tour" field
+    overrides it, so one file can mix ATP and WTA cases.
+    When the case tour differs from the passed connection's
+    tour, the case opens the right database itself and
+    closes it afterwards, so a mixed file runs correctly
+    under either connection.
+    """
+    from db import get_connection, normalize_tour
+
+    tour = normalize_tour(case.get("tour") or tour)
     case_id = case.get("id", "?")
     failures = []
     case_type = case.get("type")
     expected = case.get("expected", {})
+    conn_for_case = conn
+    opened = None
+    if conn is not None and tour != _conn_tour(conn):
+        opened = get_connection(tour)
+        conn_for_case = opened
     try:
         if case_type == "match":
-            _check_match(conn, case, failures)
+            _check_match(conn_for_case, case, failures, tour)
         elif case_type == "elo":
-            result = get_player_elo(conn, case["player"])
+            result = get_player_elo(conn_for_case, case["player"], tour)
             if result is None:
                 failures.append({"check": "result", "expected": "player found", "actual": None})
             else:
                 _check(expected, result, "", failures)
         elif case_type == "form":
-            result = get_player_form(conn, case["player"])
+            result = get_player_form(conn_for_case, case["player"], tour)
             if result is None:
                 failures.append({"check": "result", "expected": "player found", "actual": None})
             else:
                 _check(expected, result, "", failures)
         elif case_type == "h2h":
-            result = get_head_to_head(conn, case["player_a"], case["player_b"])
+            result = get_head_to_head(conn_for_case, case["player_a"], case["player_b"], tour)
             if result is None:
                 failures.append({"check": "result", "expected": "players found", "actual": None})
             else:
                 _check(expected, result, "", failures)
         elif case_type == "surface":
-            result = get_player_surface_record(conn, case["player"])
+            result = get_player_surface_record(conn_for_case, case["player"], tour)
             if result is None:
                 failures.append({"check": "result", "expected": "player found", "actual": None})
             else:
                 _check(expected, result, "", failures)
         elif case_type == "ambiguous":
-            result = get_player_elo(conn, case["player"])
+            result = get_player_elo(conn_for_case, case["player"], tour)
             if not isinstance(result, dict) or not result.get("ambiguous"):
                 failures.append({"check": "ambiguous", "expected": True, "actual": result})
             else:
@@ -235,13 +274,16 @@ def run_case(conn, case):
                     if name not in names:
                         failures.append({"check": "candidate_names", "expected": name, "actual": names})
         elif case_type == "unknown":
-            result = get_player_elo(conn, case["player"])
+            result = get_player_elo(conn_for_case, case["player"], tour)
             if result is not None:
                 failures.append({"check": "result", "expected": None, "actual": result})
         else:
             failures.append({"check": "type", "expected": "known type", "actual": case_type})
     except Exception as exc:  # noqa: BLE001 - a tool exception is an eval failure, not a crash
         failures.append({"check": "exception", "expected": "no exception", "actual": f"{type(exc).__name__}:{exc}"})
+    finally:
+        if opened is not None:
+            opened.close()
     return {"id": case_id, "passed": not failures, "failures": failures}
 
 
@@ -255,11 +297,11 @@ def load_cases(path):
     return cases
 
 
-def run_eval(conn, cases, failures_path=None, only=None):
+def run_eval(conn, cases, failures_path=None, only=None, tour="atp"):
     """Run cases, write failures log if a path is given, return summary dict."""
     if only:
         cases = [c for c in cases if c.get("id") == only]
-    results = [run_case(conn, case) for case in cases]
+    results = [run_case(conn, case, tour) for case in cases]
     passed = sum(1 for r in results if r["passed"])
     total = len(results)
     failed = total - passed
@@ -289,17 +331,24 @@ def main(argv=None):
     parser.add_argument("--cases", default="eval/cases.jsonl")
     parser.add_argument("--failures", default="eval/failures.jsonl")
     parser.add_argument("--only", default=None)
+    parser.add_argument("--tour", default="atp", choices=["atp", "wta"],
+                        help="Default tour for cases without a tour field. "
+                             "With --tour wta and no --cases, runs eval/cases-wta.jsonl.")
     args = parser.parse_args(argv)
-    from db import get_connection
+    from db import get_connection, normalize_tour
 
-    cases = load_cases(args.cases)
+    tour = normalize_tour(args.tour)
+    cases_path = args.cases
+    if tour == "wta" and args.cases == parser.get_default("cases"):
+        cases_path = "eval/cases-wta.jsonl"
+    cases = load_cases(cases_path)
     try:
-        conn = get_connection()
+        conn = get_connection(tour)
     except Exception as exc:  # noqa: BLE001 - missing SQLite file is a clean CLI error, not a crash
         print(f"ERROR: could not open SQLite database: {exc}")
         return 1
     with conn:
-        summary = run_eval(conn, cases, failures_path=args.failures, only=args.only)
+        summary = run_eval(conn, cases, failures_path=args.failures, only=args.only, tour=tour)
     print(f"Total: {summary['total']}, Passed: {summary['passed']}, Failed: {summary['failed']}, Pass rate: {summary['pass_rate']:.4f}")
     print(f"Failures log: {args.failures}")
     for result in summary["results"]:

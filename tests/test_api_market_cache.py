@@ -18,7 +18,7 @@ import api
 
 
 def _fake_odds_factory(calls):
-    def fake(player_a, player_b):
+    def fake(player_a, player_b, tour="atp"):
         calls.append((player_a, player_b))
         return {"polymarket": {"prob_a": 0.275}, "kalshi": None}
 

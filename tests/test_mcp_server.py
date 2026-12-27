@@ -161,5 +161,5 @@ def test_db_prob_tool_sinner_alcaraz_hard():
 
     payload = _json.loads(get_match_probability_tool("Jannik Sinner", "Carlos Alcaraz", "Hard"))
     assert "error" not in payload, payload
-    assert payload["prob_a_calibrated"] == 0.5847
-    assert payload["prob_a_blended"] == 0.6053
+    assert payload["prob_a_calibrated"] == 0.5819
+    assert payload["prob_a_blended"] == 0.6018

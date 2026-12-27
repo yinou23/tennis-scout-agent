@@ -25,18 +25,18 @@ from tennis_tools import (  # noqa: E402
 )
 
 
-def _resolve(conn, name):
+def _resolve(conn, name, tour="atp"):
     """Return the full name for a player name/surname, or None."""
     if not name or not str(name).strip():
         return None
-    found = find_players(conn, str(name).strip())
+    found = find_players(conn, str(name).strip(), tour)
     if len(found) != 1:
         return None
     _pid, first, last = found[0]
     return f"{first} {last}".strip()
 
 
-def extract_players(conn, question, context=None):
+def extract_players(conn, question, context=None, tour="atp"):
     """Return a list of resolved full player names mentioned.
 
     Form context players come first (they are the matchup the
@@ -47,7 +47,7 @@ def extract_players(conn, question, context=None):
     seen = []
     ctx = context if isinstance(context, dict) else {}
     for key in ("player_a", "player_b"):
-        name = _resolve(conn, ctx.get(key))
+        name = _resolve(conn, ctx.get(key), tour)
         if name and name not in seen:
             seen.append(name)
     text = (question or "").strip()
@@ -62,7 +62,7 @@ def extract_players(conn, question, context=None):
         if i + 1 < len(tokens):
             candidates.append(f"{tok} {tokens[i + 1]}")
     for cand in candidates:
-        name = _resolve(conn, cand)
+        name = _resolve(conn, cand, tour)
         if name and name not in seen:
             seen.append(name)
     return seen
@@ -72,14 +72,19 @@ def _pct(x):
     return round(float(x) * 100, 1) if x is not None else None
 
 
-def retrieve_facts(conn, question, context=None):
+def retrieve_facts(conn, question, context=None, tour="atp"):
     """Return facts for the question: players, matchup, market.
 
     Returns {"players": [player fact dicts], "match": {...} or
     None, "market": {...} or None, "context_text": str}. The
     context text is the block handed to the LLM; it contains
     only tool numbers, each labelled with its source.
+
+    tour selects the database's tour: "atp" (default) or "wta".
     """
+    from db import normalize_tour
+
+    tour = normalize_tour(tour)
     ctx = context if isinstance(context, dict) else {}
     surface = (ctx.get("surface") or "").strip() or None
     # Surface named in the question wins over the form surface.
@@ -89,13 +94,13 @@ def retrieve_facts(conn, question, context=None):
         if any(k in q for k in kws):
             surface = surf
             break
-    names = extract_players(conn, question, context)
+    names = extract_players(conn, question, context, tour)
     players = []
     lines = []
     for name in names:
-        elo = get_player_elo(conn, name)
-        form = get_player_form(conn, name)
-        rec = get_player_surface_record(conn, name)
+        elo = get_player_elo(conn, name, tour)
+        form = get_player_form(conn, name, tour)
+        rec = get_player_surface_record(conn, name, tour)
         if elo is None or form is None or rec is None:
             continue
         if isinstance(elo, dict) and elo.get("ambiguous"):
@@ -149,7 +154,7 @@ def retrieve_facts(conn, question, context=None):
     market = None
     if len(names) >= 2:
         a, b = names[0], names[1]
-        prob = get_match_probability(conn, a, b, surface)
+        prob = get_match_probability(conn, a, b, surface, tour)
         if isinstance(prob, dict) and not prob.get("ambiguous"):
             name_a = prob["player_a"]["name"]
             name_b = prob["player_b"]["name"]
@@ -168,7 +173,7 @@ def retrieve_facts(conn, question, context=None):
                 f"{name_b} {match['prob_b_calibrated']}%. "
                 f"Favorite: {match['favorite']}."
             )
-            h2h = get_head_to_head(conn, a, b)
+            h2h = get_head_to_head(conn, a, b, tour)
             if isinstance(h2h, dict) and not h2h.get("ambiguous"):
                 ha = (h2h.get("player_a") or {}).get("name") or name_a
                 hb = (h2h.get("player_b") or {}).get("name") or name_b
@@ -180,7 +185,7 @@ def retrieve_facts(conn, question, context=None):
                     f"{hb} {h2h.get('wins_b')} "
                     f"({h2h.get('total')} meetings)."
                 )
-            odds = get_market_odds(a, b)
+            odds = get_market_odds(a, b, tour=tour)
             if isinstance(odds, dict):
                 poly = odds.get("polymarket")
                 kal = odds.get("kalshi")

@@ -2,7 +2,7 @@
 
 Purpose: show the crowd's priced probability next to, never
 mixed with, the TSA model probability. The model probability
-is Elo, historical, data as of 2026-11-16, not live. A market
+is Elo, historical, data as of 2026-12-07, not live. A market
 probability is crowd money, live, and includes injuries, the
 draw, fees, and liquidity. A thin market is noisy. If the two
 disagree, that is a divergence to discuss, not an error in
@@ -98,6 +98,14 @@ TIMEOUT_SECONDS = 10
 POLYMARKET_GAMMA = "https://gamma-api.polymarket.com"
 POLYMARKET_CLOB = "https://clob.polymarket.com"
 KALSHI_API = "https://api.elections.kalshi.com/trade-api/v2"
+
+# Kalshi match-winner series per tour. ATP: KXATPMATCH (live
+# since 2026). WTA: KXWTAMATCH, verified live Dec 27, 2026:
+# 92 markets all-status, all settled (off-season, 0 open), e.g.
+# KXWTAMATCH-26NOV22PARGIB "Diane Parry wins" /
+# "Talia Gibson wins". The event-ticker surname-code scheme is
+# the same as ATP (PARGIB = Parry/Gibson).
+KALSHI_SERIES = {"atp": "KXATPMATCH", "wta": "KXWTAMATCH"}
 
 
 def _now_iso():
@@ -541,11 +549,11 @@ def _kalshi_price_cents(market):
     return None
 
 
-def get_kalshi_odds(player_a, player_b, http_get=None):
+def get_kalshi_odds(player_a, player_b, http_get=None, tour="atp"):
     """Return Kalshi odds for a matchup, or None.
 
-    Reads the public /markets list, filtered to the ATP match
-    series (series_ticker=KXATPMATCH). Without the filter the
+    Reads the public /markets list, filtered to the tour's match
+    series (series_ticker=KXATPMATCH for ATP, KXWTAMATCH for WTA).
     unfiltered first page of open markets contains no tennis
     at all, so no Kalshi price was ever found. Closed markets
     are filtered out before matching, even though the query
@@ -568,11 +576,14 @@ def get_kalshi_odds(player_a, player_b, http_get=None):
     if http_get is None:
         http_get = _default_http_get
     try:
+        from db import normalize_tour
+
+        series = KALSHI_SERIES[normalize_tour(tour)]
         surname_a = _surname(player_a)
         surname_b = _surname(player_b)
         if not surname_a or not surname_b:
             return None
-        payload = http_get(f"{KALSHI_API}/markets?limit=100&status=open&series_ticker=KXATPMATCH")
+        payload = http_get(f"{KALSHI_API}/markets?limit=100&status=open&series_ticker={series}")
         markets = []
         if isinstance(payload, dict):
             markets = payload.get("markets") or []
@@ -629,16 +640,23 @@ def get_kalshi_odds(player_a, player_b, http_get=None):
         return None
 
 
-def get_market_odds(player_a, player_b, http_get=None):
+def get_market_odds(player_a, player_b, http_get=None, tour="atp"):
     """Return market odds from both venues, or None per venue.
 
     Returns {"polymarket": {...} or None, "kalshi": {...} or
     None}. Each venue is tried independently, so one venue
     failing does not hide the other. Never raises.
+
+    tour selects the Kalshi series (KXATPMATCH vs KXWTAMATCH).
+    Polymarket is tour-agnostic: it searches by surname, so a
+    WTA matchup finds WTA markets and an ATP matchup finds ATP
+    markets. Note the diacritics gap: a market titled with
+    "Świątek" does not match the plain "Swiatek" surname
+    check, so such a market is reported as no market.
     """
     if http_get is None:
         http_get = _default_http_get
     return {
         "polymarket": get_polymarket_odds(player_a, player_b, http_get=http_get),
-        "kalshi": get_kalshi_odds(player_a, player_b, http_get=http_get),
+        "kalshi": get_kalshi_odds(player_a, player_b, http_get=http_get, tour=tour),
     }

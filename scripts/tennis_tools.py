@@ -22,7 +22,7 @@ What this tool does:
 What this tool does NOT do:
 - It does not predict a match (that is Tool 5, later).
 - It does not use live data. Elo tables are as of the Week 1
-  import: matches to 2026-11-16. The returned last_match_date
+  import: matches to 2026-12-07. The returned last_match_date
   is the player's own last match, not a live update.
 - It does not guess a player. If a name matches no player, it
   returns None. If it matches more than one player, it returns
@@ -52,11 +52,37 @@ try:
 except ImportError:  # pragma: no cover - only when run outside scripts/
     blended_elo = None
 
+try:
+    from db import normalize_tour
+except ImportError:  # pragma: no cover - only when run outside scripts/
+    def normalize_tour(tour):
+        return "wta" if isinstance(tour, str) and tour.strip().lower() == "wta" else "atp"
+
 SURFACES = ("Hard", "Clay", "Grass", "Carpet")
 PRIOR = 100
 
+# Data-as-of date per tour: the maximum tourney_date in that
+# tour's matches table (Monday convention, same as the ATP
+# DATA_AS_OF). ATP 2026-12-07, WTA 2026-11-16. The date is
+# printed in tool results, so it must follow the tour, not
+# stay on the ATP date when the WTA database is queried.
+TOUR_DATA_AS_OF = {"atp": "2026-12-07", "wta": "2026-11-16"}
 
-def _surface_current(conn, player_id, surface):
+
+def _table(tour, name):
+    """Return the tour's table name: atp_<name> or wta_<name>.
+
+    The two databases share the Sackmann schema, so every
+    query below is the same SQL with the table prefix swapped.
+    """
+    return f"{normalize_tour(tour)}_{name}"
+
+
+def _data_as_of_text(tour):
+    return f"Matches imported to {TOUR_DATA_AS_OF[normalize_tour(tour)]}"
+
+
+def _surface_current(conn, player_id, surface, tour="atp"):
     """Return (surface_elo, surface_matches) as of the last match.
 
     Reads the last history row for this player on this surface.
@@ -66,10 +92,10 @@ def _surface_current(conn, player_id, surface):
     """
     cur = conn.cursor()
     cur.execute(
-        """
+        f"""
         SELECT winner_id, winner_surface_after, winner_surface_n_before,
                loser_surface_after, loser_surface_n_before
-        FROM atp_surface_elo_history
+        FROM {_table(tour, "surface_elo_history")}
         WHERE surface = ? AND (winner_id = ? OR loser_id = ?)
         ORDER BY tourney_date DESC, tourney_id DESC, match_num DESC
         LIMIT 1
@@ -85,7 +111,7 @@ def _surface_current(conn, player_id, surface):
     return float(l_after), int(l_n) + 1
 
 
-def find_players(conn, name):
+def find_players(conn, name, tour="atp"):
     """Find players by full name or last name, case-insensitive.
 
     Returns a list of (player_id, first_name, last_name).
@@ -94,9 +120,9 @@ def find_players(conn, name):
     name = name.strip()
     cur = conn.cursor()
     cur.execute(
-        """
+        f"""
         SELECT player_id, first_name, last_name
-        FROM atp_players
+        FROM {_table(tour, "players")}
         WHERE LOWER(first_name || ' ' || last_name) = LOWER(?)
            OR LOWER(last_name) = LOWER(?)
         ORDER BY last_name, first_name
@@ -106,7 +132,7 @@ def find_players(conn, name):
     return cur.fetchall()
 
 
-def get_player_elo(conn, name):
+def get_player_elo(conn, name, tour="atp"):
     """Return a dict for one player, or None, or an ambiguous dict.
 
     Returns None if no player matches.
@@ -114,7 +140,7 @@ def get_player_elo(conn, name):
     Otherwise returns a dict with overall Elo, matches, last date,
     and a per-surface breakdown with blended Elo (prior=100).
     """
-    candidates = find_players(conn, name)
+    candidates = find_players(conn, name, tour)
     if not candidates:
         return None
     if len(candidates) > 1:
@@ -128,8 +154,8 @@ def get_player_elo(conn, name):
     player_id, first_name, last_name = candidates[0]
     cur = conn.cursor()
     cur.execute(
-        "SELECT elo, matches_played, last_match_date "
-        "FROM atp_elo_current WHERE player_id = ?",
+        f"SELECT elo, matches_played, last_match_date "
+        f"FROM {_table(tour, 'elo_current')} WHERE player_id = ?",
         (player_id,),
     )
     row = cur.fetchone()
@@ -147,7 +173,7 @@ def get_player_elo(conn, name):
     overall_elo = float(overall_elo)
     surfaces = {}
     for surface in SURFACES:
-        surf_elo, surf_n = _surface_current(conn, player_id, surface)
+        surf_elo, surf_n = _surface_current(conn, player_id, surface, tour)
         if surf_elo is None:
             blended = overall_elo
         elif blended_elo is None:
@@ -166,7 +192,7 @@ def get_player_elo(conn, name):
         "matches_played": int(matches_played),
         "last_match_date": str(last_match_date) if last_match_date else None,
         "surfaces": surfaces,
-        "data_as_of": "Matches imported to 2026-11-16; Elo is not live.",
+        "data_as_of": f"{_data_as_of_text(tour)}; Elo is not live.",
     }
 
 
@@ -175,7 +201,7 @@ def get_player_elo(conn, name):
 # Tool 2: current form
 # ---------------------------------------------------------------------------
 # Definitions, same as Week 2, but anchored at the data-as-of date
-# (the maximum tourney_date in atp_matches, 2026-11-16), not at a
+# (the maximum tourney_date in atp_matches, 2026-12-07), not at a
 # hypothetical next match:
 # - last10 win form: win rate in the player's last 10 main-tour
 #   matches, regardless of time gap. If fewer than 10 matches exist,
@@ -214,7 +240,7 @@ def _games_pct(games_won, games_total):
     return round(games_won / games_total, 4)
 
 
-def get_player_form(conn, name):
+def get_player_form(conn, name, tour="atp"):
     """Return current win form and games form for one player.
 
     Returns None if no player matches.
@@ -222,7 +248,7 @@ def get_player_form(conn, name):
     Otherwise returns a dict with last10, recent2m, and last52 for
     both win % and games %, plus the anchor date used for last52.
     """
-    candidates = find_players(conn, name)
+    candidates = find_players(conn, name, tour)
     if not candidates:
         return None
     if len(candidates) > 1:
@@ -234,14 +260,16 @@ def get_player_form(conn, name):
             ],
         }
     player_id, first_name, last_name = candidates[0]
+    matches_table = _table(tour, "matches")
+    games_table = _table(tour, "match_games")
     cur = conn.cursor()
-    cur.execute("SELECT MAX(tourney_date) FROM atp_matches")
+    cur.execute(f"SELECT MAX(tourney_date) FROM {matches_table}")
     anchor = cur.fetchone()[0]
     # Last 10 matches, most recent first.
     cur.execute(
-        """
+        f"""
         SELECT winner_id
-        FROM atp_matches
+        FROM {matches_table}
         WHERE winner_id = ? OR loser_id = ?
         ORDER BY tourney_date DESC, tourney_id DESC, match_num DESC
         LIMIT 10
@@ -251,9 +279,9 @@ def get_player_form(conn, name):
     last10_winners = [row[0] for row in cur.fetchall()]
     # Last 52 weeks: matches in [anchor - 365 days, anchor].
     cur.execute(
-        """
+        f"""
         SELECT winner_id
-        FROM atp_matches
+        FROM {matches_table}
         WHERE (winner_id = ? OR loser_id = ?)
           AND tourney_date >= date(?, '-365 days')
           AND tourney_date <= ?
@@ -264,9 +292,9 @@ def get_player_form(conn, name):
     # Recent 2 months: matches in [anchor - 2 months, anchor],
     # most recent first, capped at 10.
     cur.execute(
-        """
+        f"""
         SELECT winner_id
-        FROM atp_matches
+        FROM {matches_table}
         WHERE (winner_id = ? OR loser_id = ?)
           AND tourney_date >= date(?, '-2 months')
           AND tourney_date <= ?
@@ -278,9 +306,9 @@ def get_player_form(conn, name):
     recent2m_winners = [row[0] for row in cur.fetchall()]
     # Games form: complete matches only, joined to atp_match_games.
     cur.execute(
-        """
+        f"""
         SELECT m.winner_id, g.winner_games, g.loser_games
-        FROM atp_matches m JOIN atp_match_games g
+        FROM {matches_table} m JOIN {games_table} g
           ON g.tourney_id = m.tourney_id AND g.match_num = m.match_num
         WHERE (m.winner_id = ? OR m.loser_id = ?) AND g.is_complete
         ORDER BY m.tourney_date DESC, m.tourney_id DESC, m.match_num DESC
@@ -290,9 +318,9 @@ def get_player_form(conn, name):
     )
     last10_games_rows = cur.fetchall()
     cur.execute(
-        """
+        f"""
         SELECT m.winner_id, g.winner_games, g.loser_games
-        FROM atp_matches m JOIN atp_match_games g
+        FROM {matches_table} m JOIN {games_table} g
           ON g.tourney_id = m.tourney_id AND g.match_num = m.match_num
         WHERE (m.winner_id = ? OR m.loser_id = ?) AND g.is_complete
           AND m.tourney_date >= date(?, '-365 days')
@@ -304,9 +332,9 @@ def get_player_form(conn, name):
     # Games form, recent 2 months: complete matches only, same
     # window as the win form, capped at 10.
     cur.execute(
-        """
+        f"""
         SELECT m.winner_id, g.winner_games, g.loser_games
-        FROM atp_matches m JOIN atp_match_games g
+        FROM {matches_table} m JOIN {games_table} g
           ON g.tourney_id = m.tourney_id AND g.match_num = m.match_num
         WHERE (m.winner_id = ? OR m.loser_id = ?) AND g.is_complete
           AND m.tourney_date >= date(?, '-2 months')
@@ -336,9 +364,9 @@ def get_player_form(conn, name):
     # RET count in the last52 window, and total RET losses.
     cur = conn.cursor()
     cur.execute(
-        """
+        f"""
         SELECT winner_id, score
-        FROM atp_matches
+        FROM {matches_table}
         WHERE winner_id = ? OR loser_id = ?
         ORDER BY tourney_date DESC, tourney_id DESC, match_num DESC
         LIMIT 10
@@ -347,9 +375,9 @@ def get_player_form(conn, name):
     )
     last10_score_rows = cur.fetchall()
     cur.execute(
-        """
+        f"""
         SELECT tourney_date, tourney_id, match_num
-        FROM atp_matches
+        FROM {matches_table}
         WHERE loser_id = ? AND score LIKE ?
         ORDER BY tourney_date DESC, tourney_id DESC, match_num DESC
         LIMIT 1
@@ -358,9 +386,9 @@ def get_player_form(conn, name):
     )
     last_ret_row = cur.fetchone()
     cur.execute(
-        """
+        f"""
         SELECT COUNT(*)
-        FROM atp_matches
+        FROM {matches_table}
         WHERE loser_id = ? AND score LIKE ?
           AND tourney_date >= date(?, '-365 days')
           AND tourney_date <= ?
@@ -369,7 +397,7 @@ def get_player_form(conn, name):
     )
     ret_last52_n = cur.fetchone()[0]
     cur.execute(
-        "SELECT COUNT(*) FROM atp_matches WHERE loser_id = ? AND score LIKE ?",
+        f"SELECT COUNT(*) FROM {matches_table} WHERE loser_id = ? AND score LIKE ?",
         (player_id, '%RET%'),
     )
     ret_total_n = cur.fetchone()[0]
@@ -377,9 +405,9 @@ def get_player_form(conn, name):
     if last_ret_row is not None:
         ret_date, ret_tourney_id, ret_match_num = last_ret_row
         cur.execute(
-            """
+            f"""
             SELECT COUNT(*)
-            FROM atp_matches
+            FROM {matches_table}
             WHERE (winner_id = ? OR loser_id = ?)
               AND (tourney_date, tourney_id, match_num) > (?, ?, ?)
             """,
@@ -457,7 +485,7 @@ def get_player_form(conn, name):
             "last52_games_won": g52_won,
             "last52_games_total": g52_total,
         },
-        "data_as_of": "Matches imported to 2026-11-16; form is not live.",
+        "data_as_of": f"{_data_as_of_text(tour)}; form is not live.",
     }
 
 
@@ -499,7 +527,7 @@ def _h2h_summary(rows, id_a, id_b):
     }
 
 
-def get_head_to_head(conn, name_a, name_b):
+def get_head_to_head(conn, name_a, name_b, tour="atp"):
     """Return head-to-head record for two players.
 
     Returns None if either name matches no player.
@@ -509,7 +537,7 @@ def get_head_to_head(conn, name_a, name_b):
     last 5 meetings (most recent first).
     """
     for side, name in (("a", name_a), ("b", name_b)):
-        candidates = find_players(conn, name)
+        candidates = find_players(conn, name, tour)
         if not candidates:
             return None
         if len(candidates) > 1:
@@ -527,9 +555,9 @@ def get_head_to_head(conn, name_a, name_b):
             id_b, first_b, last_b = candidates[0]
     cur = conn.cursor()
     cur.execute(
-        """
+        f"""
         SELECT tourney_date, tourney_name, surface, winner_id, score
-        FROM atp_matches
+        FROM {_table(tour, "matches")}
         WHERE (winner_id = ? AND loser_id = ?)
            OR (winner_id = ? AND loser_id = ?)
         ORDER BY tourney_date, tourney_id, match_num
@@ -557,7 +585,7 @@ def get_head_to_head(conn, name_a, name_b):
         "wins_b": summary["wins_b"],
         "by_surface": summary["by_surface"],
         "last_5_meetings": recent,
-        "data_as_of": "Matches imported to 2026-11-16; head-to-head is not live.",
+        "data_as_of": f"{_data_as_of_text(tour)}; head-to-head is not live.",
     }
 
 
@@ -580,7 +608,7 @@ def _win_pct(wins, total):
     return round(wins / total, 4)
 
 
-def get_player_surface_record(conn, name):
+def get_player_surface_record(conn, name, tour="atp"):
     """Return career win-loss per surface for one player.
 
     Returns None if no player matches.
@@ -588,7 +616,7 @@ def get_player_surface_record(conn, name):
     Otherwise returns per-surface wins, losses, total, win pct, and
     the overall total, which should equal atp_elo_current.matches_played.
     """
-    candidates = find_players(conn, name)
+    candidates = find_players(conn, name, tour)
     if not candidates:
         return None
     if len(candidates) > 1:
@@ -602,11 +630,11 @@ def get_player_surface_record(conn, name):
     player_id, first_name, last_name = candidates[0]
     cur = conn.cursor()
     cur.execute(
-        """
+        f"""
         SELECT surface,
                SUM(CASE WHEN winner_id = ? THEN 1 ELSE 0 END) AS wins,
                COUNT(*) AS total
-        FROM atp_matches
+        FROM {_table(tour, "matches")}
         WHERE winner_id = ? OR loser_id = ?
         GROUP BY surface
         ORDER BY total DESC
@@ -637,7 +665,7 @@ def get_player_surface_record(conn, name):
         "total_wins": total_wins,
         "total_losses": total_matches - total_wins,
         "overall_win_pct": _win_pct(total_wins, total_matches),
-        "data_as_of": "Matches imported to 2026-11-16; surface record is not live.",
+        "data_as_of": f"{_data_as_of_text(tour)}; surface record is not live.",
     }
 
 
@@ -672,7 +700,7 @@ def calibrated_prob(blended_prob, a=0.8, b=0.0):
     return _sigmoid(a * _logit(blended_prob) + b)
 
 
-def get_match_probability(conn, name_a, name_b, surface=None):
+def get_match_probability(conn, name_a, name_b, surface=None, tour="atp"):
     """Return blended and calibrated win probabilities for player A.
 
     surface is one of Hard, Clay, Grass, Carpet, or None.
@@ -683,7 +711,7 @@ def get_match_probability(conn, name_a, name_b, surface=None):
     """
     players = {}
     for side, name in (("a", name_a), ("b", name_b)):
-        candidates = find_players(conn, name)
+        candidates = find_players(conn, name, tour)
         if not candidates:
             return None
         if len(candidates) > 1:
@@ -704,7 +732,7 @@ def get_match_probability(conn, name_a, name_b, surface=None):
         player_id, first_name, last_name = players[side]
         cur = conn.cursor()
         cur.execute(
-            "SELECT elo FROM atp_elo_current WHERE player_id = ?",
+            f"SELECT elo FROM {_table(tour, 'elo_current')} WHERE player_id = ?",
             (player_id,),
         )
         row = cur.fetchone()
@@ -720,7 +748,7 @@ def get_match_probability(conn, name_a, name_b, surface=None):
             surf_elo, surf_n = None, 0
             blended = overall_elo
         else:
-            surf_elo, surf_n = _surface_current(conn, player_id, surface)
+            surf_elo, surf_n = _surface_current(conn, player_id, surface, tour)
             if surf_elo is None:
                 blended = overall_elo
             elif blended_elo is None:
@@ -756,7 +784,7 @@ def get_match_probability(conn, name_a, name_b, surface=None):
         "prob_a_calibrated": round(float(p_cal), 4),
         "prob_b_calibrated": round(float(1.0 - p_cal), 4),
         "favorite": result_players[favorite]["name"],
-        "data_as_of": "Matches imported to 2026-11-16; probability is not live.",
+        "data_as_of": f"{_data_as_of_text(tour)}; probability is not live.",
     }
 
 

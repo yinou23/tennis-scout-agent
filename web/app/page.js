@@ -40,12 +40,32 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 // Market probability is shown separately, never mixed with the
 // model probability, and never shown as the main probability.
 
-const PLAYERS = [
+const PLAYERS_ATP = [
   "Jannik Sinner", "Carlos Alcaraz", "Novak Djokovic", "Roger Federer",
   "Rafael Nadal", "Alexander Zverev", "Daniil Medvedev", "Andy Murray",
   "Stan Wawrinka", "Dominic Thiem", "Stefanos Tsitsipas", "Andrey Rublev",
   "Casper Ruud", "Taylor Fritz", "Ben Shelton", "Frances Tiafoe",
 ];
+
+// WTA datalist: the 16 most prominent WTA names in the database,
+// all verified present in wta_players Dec 27, 2026. The list
+// feeds the input datalist only; any name in the database works.
+const PLAYERS_WTA = [
+  "Iga Swiatek", "Aryna Sabalenka", "Coco Gauff", "Elena Rybakina",
+  "Jessica Pegula", "Mirra Andreeva", "Madison Keys", "Jasmine Paolini",
+  "Qinwen Zheng", "Naomi Osaka", "Elina Svitolina", "Amanda Anisimova",
+  "Paula Badosa", "Emma Navarro", "Diana Shnaider", "Leylah Fernandez",
+];
+
+const TOUR_PLAYERS = { atp: PLAYERS_ATP, wta: PLAYERS_WTA };
+
+// Default matchup per tour. WTA defaults to Swiatek vs Sabalenka
+// on Hard; ATP keeps Sinner vs Alcaraz on Hard. Surface stays
+// Hard for both.
+const TOUR_DEFAULTS = {
+  atp: { playerA: "Jannik Sinner", playerB: "Carlos Alcaraz" },
+  wta: { playerA: "Iga Swiatek", playerB: "Aryna Sabalenka" },
+};
 
 // Low-poly avatars in web/public/players/. All 16 files face right;
 // the right-side player is flipped with CSS so the pair face each
@@ -84,8 +104,8 @@ function avatarSrc(name) {
 const STRINGS = {
   zh: {
     title: "Tennis Scout Agent",
-    dataCutoff: "数据截至 2026-11-16，排名截至 2026-06-08",
-    datasetLine: "比赛数据：Jeff Sackmann ATP 数据集 · 数据截至 2026-11-16，排名截至 2026-06-08",
+    dataCutoff: "数据截至 2026-12-07，排名截至 2026-06-08",
+    datasetLine: "比赛数据：Jeff Sackmann ATP 数据集 · 数据截至 2026-12-07，排名截至 2026-06-08",
     connected: "已连接",
     notConnected: "未连接",
     playerA: "球员 A",
@@ -147,13 +167,13 @@ const STRINGS = {
     errorNote: "失败时不显示没过的报告，这是特意这样做的。",
     emptyQuestion: "问题不能为空",
     networkError: "网络错误，请确认 API 已启动。",
-    footnote: "数据截至 2026-11-16，不是实时数据。报告里的数字来自数据库查询，不是模型凭空写出。状态、局数、退赛、交手只做描述，不进概率。",
+    footnote: "数据截至 2026-12-07，不是实时数据。报告里的数字来自数据库查询，不是模型凭空写出。状态、局数、退赛、交手只做描述，不进概率。",
     vs: "对阵",
   },
   en: {
     title: "Tennis Scout Agent",
-    dataCutoff: "Data as of 2026-11-16, rankings as of 2026-06-08",
-    datasetLine: "Match data: Jeff Sackmann ATP dataset · Data as of 2026-11-16, rankings as of 2026-06-08",
+    dataCutoff: "Data as of 2026-12-07, rankings as of 2026-06-08",
+    datasetLine: "Match data: Jeff Sackmann ATP dataset · Data as of 2026-12-07, rankings as of 2026-06-08",
     connected: "Connected",
     notConnected: "Not connected",
     playerA: "Player A",
@@ -215,8 +235,45 @@ const STRINGS = {
     errorNote: "A failed report is never shown as if it had passed. That is deliberate.",
     emptyQuestion: "Question cannot be empty",
     networkError: "Network error. Please check that the API is running.",
-    footnote: "Data as of 2026-11-16, not live. Numbers in the report come from database queries, not model text. Form, games, retirement, and head to head are descriptors only, not probability inputs.",
+    footnote: "Data as of 2026-12-07, not live. Numbers in the report come from database queries, not model text. Form, games, retirement, and head to head are descriptors only, not probability inputs.",
     vs: "vs",
+  },
+};
+
+// Per-tour overrides for the four strings that carry a tour or
+// a data date. The base STRINGS above are the ATP set. WTA data
+// is as of 2026-11-16; there is no verified rankings-as-of date
+// for WTA (wta_year_end_rankings runs to 2026 but carries no
+// "as of" date), so the WTA dataCutoff omits the rankings
+// clause instead of inventing one.
+const TOUR_STRINGS = {
+  atp: {
+    zh: {
+      dataCutoff: "数据截至 2026-12-07，排名截至 2026-06-08",
+      datasetLine: "比赛数据：Jeff Sackmann ATP 数据集 · 数据截至 2026-12-07，排名截至 2026-06-08",
+      matchesEmpty: "暂无即将开打的 ATP 巡回赛比赛",
+      footnote: "数据截至 2026-12-07，不是实时数据。报告里的数字来自数据库查询，不是模型凭空写出。状态、局数、退赛、交手只做描述，不进概率。",
+    },
+    en: {
+      dataCutoff: "Data as of 2026-12-07, rankings as of 2026-06-08",
+      datasetLine: "Match data: Jeff Sackmann ATP dataset · Data as of 2026-12-07, rankings as of 2026-06-08",
+      matchesEmpty: "No upcoming ATP Tour matches",
+      footnote: "Data as of 2026-12-07, not live. Numbers in the report come from database queries, not model text. Form, games, retirement, and head to head are descriptors only, not probability inputs.",
+    },
+  },
+  wta: {
+    zh: {
+      dataCutoff: "数据截至 2026-11-16",
+      datasetLine: "比赛数据：Jeff Sackmann WTA 数据集 · 数据截至 2026-11-16",
+      matchesEmpty: "暂无即将开打的 WTA 巡回赛比赛",
+      footnote: "数据截至 2026-11-16，不是实时数据。报告里的数字来自数据库查询，不是模型凭空写出。状态、局数、退赛、交手只做描述，不进概率。",
+    },
+    en: {
+      dataCutoff: "Data as of 2026-11-16",
+      datasetLine: "Match data: Jeff Sackmann WTA dataset · Data as of 2026-11-16",
+      matchesEmpty: "No upcoming WTA Tour matches",
+      footnote: "Data as of 2026-11-16, not live. Numbers in the report come from database queries, not model text. Form, games, retirement, and head to head are descriptors only, not probability inputs.",
+    },
   },
 };
 
@@ -376,7 +433,7 @@ function normalizeSummary(report) {
     prob_b_blended: asText(pick(base, ["prob_b_blended", "probB_blended"])),
     favorite: asText(pick(base, ["favorite"])),
     surface: asText(pick(base, ["surface"])) || asText(plan.surface),
-    data_as_of: asText(pick(base, ["data_as_of", "dataAsOf", "data_asof"])) || asText(report.data_as_of) || "2026-11-16",
+    data_as_of: asText(pick(base, ["data_as_of", "dataAsOf", "data_asof"])) || asText(report.data_as_of) || (report.tour === "wta" ? "2026-11-16" : "2026-12-07"),
     player_a: playerA,
     player_b: playerB,
     h2h,
@@ -491,9 +548,15 @@ function Tip({ text, children }) {
 
 export default function Home() {
   const [lang, setLang] = useState("en");
-  const t = STRINGS[lang];
-  const [playerA, setPlayerA] = useState("Jannik Sinner");
-  const [playerB, setPlayerB] = useState("Carlos Alcaraz");
+  // Tour: "wta" is the default. The four strings that carry a
+  // tour or a data date come from TOUR_STRINGS; the rest of t
+  // is the language set. WTA avatars all fall back to the
+  // generic portrait: no WTA surname collides with an ATP
+  // avatar key, so avatarSrc needs no tour branch.
+  const [tour, setTour] = useState("wta");
+  const t = { ...STRINGS[lang], ...(TOUR_STRINGS[tour] || TOUR_STRINGS.wta)[lang] };
+  const [playerA, setPlayerA] = useState(TOUR_DEFAULTS.wta.playerA);
+  const [playerB, setPlayerB] = useState(TOUR_DEFAULTS.wta.playerB);
   const [surface, setSurface] = useState("Hard");
   const [advanced, setAdvanced] = useState("");
   const [connected, setConnected] = useState(null);
@@ -527,14 +590,17 @@ export default function Home() {
   // stale snapshot. The page opens by auto-running the fast
   // template report for the soonest match (seconds, not
   // ~100s); with no upcoming match it opens on the cached
-  // Sinner / Hard / Alcaraz default instead. Only the LLM
+  // default for the current tour instead. Only the LLM
   // prose report is manual, via the button under the report
   // text. Predict always auto-runs; the LLM text never does.
   // Matches carry no surface, so the surface stays on the
   // default (Hard), same as tapping a fixture.
-  useEffect(() => {
+  // The tour is passed explicitly: setTour is async, so a
+  // tour switch cannot rely on the state value inside this
+  // fetch's callbacks.
+  function fetchMatches(tourValue) {
     setMatches({ status: "loading", rows: [] });
-    fetch(`${API_URL}/matches`)
+    fetch(`${API_URL}/matches?tour=${tourValue}`)
       .then((res) => {
         if (!res.ok) throw new Error(`matches ${res.status}`);
         return res.json();
@@ -546,19 +612,37 @@ export default function Home() {
           setPlayerA(rows[0].player_a);
           setPlayerB(rows[0].player_b);
           setAdvanced("");
-          onGenerate({ a: rows[0].player_a, b: rows[0].player_b }, { scroll: false });
+          onGenerate({ a: rows[0].player_a, b: rows[0].player_b }, { scroll: false, tour: tourValue });
         } else {
-          // No upcoming match: the default is Sinner / Hard /
-          // Alcaraz, which is pre-generated, so load the cached
-          // report instead of running /report again.
-          loadCachedDefault();
+          // No upcoming match: the tour default is
+          // pre-generated, so load the cached report instead
+          // of running /report again.
+          loadCachedDefault(tourValue);
         }
       })
       .catch(() => {
         setMatches({ status: "unavailable", rows: [] });
-        loadCachedDefault();
+        loadCachedDefault(tourValue);
       });
+  }
+
+  useEffect(() => {
+    fetchMatches(tour);
   }, []);
+
+  // Tour switch: reset the form to the tour's default matchup,
+  // then fetch that tour's strip (which auto-runs the soonest
+  // match, or loads the tour's cached default when empty).
+  function switchTour(nextTour) {
+    if (nextTour === tour) return;
+    setTour(nextTour);
+    const d = TOUR_DEFAULTS[nextTour];
+    setPlayerA(d.playerA);
+    setPlayerB(d.playerB);
+    setAdvanced("");
+    setSurface("Hard");
+    fetchMatches(nextTour);
+  }
 
   useEffect(() => {
     fetch(`${API_URL}/health`)
@@ -569,7 +653,8 @@ export default function Home() {
 
   // Auto refresh: the market section is the only part of the page
   // that changes during the day. The model numbers come from
-  // the database as of 2026-11-16 and never move, so refresh
+  // the database as of the tour's data date (ATP 2026-12-07,
+  // WTA 2026-11-16) and never move, so refresh
   // only re-fetches /market and only rewrites the market rows,
   // never the whole page, never the gauge or the side list.
   // The timer is 60 seconds after the last successful update.
@@ -580,12 +665,12 @@ export default function Home() {
   useEffect(() => {
     if (!marketPair || !marketAuto) return undefined;
     const tick = () => {
-      if (!document.hidden) fetchMarket(marketPair.a, marketPair.b, { silent: true });
+      if (!document.hidden) fetchMarket(marketPair.a, marketPair.b, { silent: true, tour: marketPair.tour });
     };
     const id = setInterval(tick, 60 * 1000);
     const onVisible = () => {
       if (!document.hidden && marketUpdatedAt && Date.now() - marketUpdatedAt.getTime() > 60 * 1000) {
-        fetchMarket(marketPair.a, marketPair.b, { silent: true });
+        fetchMarket(marketPair.a, marketPair.b, { silent: true, tour: marketPair.tour });
       }
     };
     document.addEventListener("visibilitychange", onVisible);
@@ -597,13 +682,17 @@ export default function Home() {
 
   async function fetchMarket(a, b, opts) {
     const silent = opts && opts.silent;
+    // The market pair carries the tour it was fetched for, so
+    // the 60s auto refresh hits the same tour's series
+    // (KXATPMATCH vs KXWTAMATCH) even after a tour switch.
+    const tourValue = (opts && opts.tour) || tour;
     // Silent refresh keeps the old rows on screen and only swaps
     // them when the new fetch succeeds. A failed refresh keeps
     // the old numbers and says so, instead of blanking the card.
     if (!silent) setMarket({ status: "loading", rows: [] });
-    setMarketPair({ a, b });
+    setMarketPair({ a, b, tour: tourValue });
     try {
-      const url = `${API_URL}/market?player_a=${encodeURIComponent(a)}&player_b=${encodeURIComponent(b)}`;
+      const url = `${API_URL}/market?player_a=${encodeURIComponent(a)}&player_b=${encodeURIComponent(b)}&tour=${tourValue}`;
       const res = await fetch(url);
       if (!res.ok) throw new Error(`market ${res.status}`);
       const data = await res.json();
@@ -628,9 +717,12 @@ export default function Home() {
     setAnswer(null);
     // Market is separate and non blocking. Use the player names
     // from the report plan when present, else the selectors.
+    // The market tour follows the report's tour when the
+    // response carries one, else the caller's opts.tour, else
+    // the current tour state.
     const pa = (data.plan && data.plan.player_a) || a;
     const pb = (data.plan && data.plan.player_b) || b;
-    fetchMarket(pa, pb);
+    fetchMarket(pa, pb, { tour: (data && data.tour) || (opts && opts.tour) || tour });
     // The dashboard only exists once a report is set, so
     // scroll to it here, after the report lands. The initial
     // auto-generate on page load does not scroll: the user
@@ -641,24 +733,29 @@ export default function Home() {
     }
   }
 
-  // Load the pre-generated default report (Sinner / Hard /
-  // Alcaraz) from the static file instead of calling /report.
-  // The numbers come from the database as of 2026-11-16 and
-  // never move, so a cached copy is correct until the database
-  // is updated, at which point default-report.json is
+  // Load the pre-generated default report for a tour from the
+  // static file instead of calling /report. The numbers come
+  // from the database as of the tour's data date and never
+  // move, so a cached copy is correct until the database is
+  // updated, at which point the default-report file is
   // regenerated. If the file is missing, fall back to /report.
-  async function loadCachedDefault() {
+  // ATP: /default-report.json (Sinner / Hard / Alcaraz).
+  // WTA: /default-report-wta.json (Swiatek / Hard / Sabalenka).
+  async function loadCachedDefault(tourValue) {
+    const tValue = tourValue || tour;
+    const d = TOUR_DEFAULTS[tValue];
     setLoading(true);
     setError(null);
     setReport(null);
     setAnswer(null);
     setMarket({ status: "idle", rows: [] });
     try {
-      const res = await fetch("/default-report.json");
+      const file = tValue === "wta" ? "/default-report-wta.json" : "/default-report.json";
+      const res = await fetch(file);
       if (!res.ok) throw new Error(`default report ${res.status}`);
       const data = await res.json();
       if (!data || data.error || !data.summary) throw new Error("default report invalid");
-      applyReport(data, "Jannik Sinner", "Carlos Alcaraz", { scroll: false });
+      applyReport(data, d.playerA, d.playerB, { scroll: false, tour: tValue });
       // The cached text is the LLM prose, so the rewrite button
       // does not apply to it.
       setTextSource("llm");
@@ -667,11 +764,12 @@ export default function Home() {
     } catch (e) {
       // Fall back to /report. onGenerate manages loading itself,
       // so do not clear it here.
-      onGenerate(null, { scroll: false });
+      onGenerate(null, { scroll: false, tour: tValue });
     }
   }
 
   async function onGenerate(override, opts) {
+    const tourValue = (opts && opts.tour) || tour;
     const a = (override && override.a ? override.a : playerA).trim();
     const b = (override && override.b ? override.b : playerB).trim();
     const adv = advanced.trim();
@@ -697,7 +795,7 @@ export default function Home() {
       // about a second, no LLM call. The full prose is a
       // separate button under the report text.
       const res = await fetch(`${API_URL}/report`, {
-        body: JSON.stringify({ question: q, player_a: a || null, player_b: b || null, surface: surface || null, llm: false }),
+        body: JSON.stringify({ question: q, player_a: a || null, player_b: b || null, surface: surface || null, llm: false, tour: tourValue }),
         headers: { "Content-Type": "application/json" },
         method: "POST",
       });
@@ -744,7 +842,7 @@ export default function Home() {
     setLlmError(null);
     try {
       const res = await fetch(`${API_URL}/report/text`, {
-        body: JSON.stringify({ question: q, player_a: pa, player_b: pb, surface: s || null }),
+        body: JSON.stringify({ question: q, player_a: pa, player_b: pb, surface: s || null, tour: (report && report.tour) || tour }),
         headers: { "Content-Type": "application/json" },
         method: "POST",
       });
@@ -812,6 +910,10 @@ export default function Home() {
           <button type="button" className={`header-auto-btn${marketAuto ? " on" : ""}`} aria-pressed={marketAuto} onClick={() => setMarketAuto(!marketAuto)}>
             {t.marketAutoRefresh}
           </button>
+          <div className="lang-switch" role="group" aria-label="Tour">
+            <button type="button" className={tour === "atp" ? "lang-opt active" : "lang-opt"} onClick={() => switchTour("atp")}>ATP</button>
+            <button type="button" className={tour === "wta" ? "lang-opt active" : "lang-opt"} onClick={() => switchTour("wta")}>WTA</button>
+          </div>
           <div className="lang-switch" role="group" aria-label="Language">
             <button type="button" className={lang === "en" ? "lang-opt active" : "lang-opt"} onClick={() => setLang("en")}>EN</button>
             <button type="button" className={lang === "zh" ? "lang-opt active" : "lang-opt"} onClick={() => setLang("zh")}>CN</button>
@@ -884,7 +986,7 @@ export default function Home() {
         <button className="generate-btn" onClick={() => onGenerate()} disabled={loading}>{loading ? t.generating : t.generate}</button>
       </div>
       <datalist id="player-list">
-        {PLAYERS.map((name) => (
+        {TOUR_PLAYERS[tour].map((name) => (
           <option key={name} value={name} />
         ))}
       </datalist>

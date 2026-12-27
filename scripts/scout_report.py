@@ -79,7 +79,11 @@ from tennis_tools import (  # noqa: E402
     get_player_surface_record,
 )
 
-DATA_AS_OF = "2026-11-16"
+DATA_AS_OF = "2026-12-07"
+# Data-as-of date per tour: the maximum tourney_date in that
+# tour's matches table (Monday convention). ATP 2026-12-07,
+# WTA 2026-11-16. build_scout_report picks the tour's date.
+TOUR_DATA_AS_OF = {"atp": DATA_AS_OF, "wta": "2026-11-16"}
 PRIOR = 100
 CALIBRATION_A = 0.8
 
@@ -97,11 +101,30 @@ SURFACE_ZH = {
 # verifier can catch an invented number. In particular, tool names
 # are written without numbers, section headings have no numbers,
 # and K, initial Elo, and other Week 2 internals are not printed.
-# The date parts are derived from DATA_AS_OF (not hardcoded) so a
-# future data refresh cannot break verification the way the
-# 2026-05-25 -> 2026-11-16 change did (it flagged "11" and "16").
+# The date parts are derived from the per-tour DATA_AS_OF (not
+# hardcoded) so a future data refresh cannot break verification
+# the way the 2026-05-25 -> 2026-11-16 change did (it flagged
+# "11" and "16"). The WTA date is 2026-11-16, so "11" and "16"
+# must be allowed for WTA reports; the ATP set keeps "12" and
+# "07". verify_scout_report derives the allowed set from the
+# report's own data_as_of, so one report never inherits the
+# other tour's date parts.
 ALLOWED_PARAMETERS = {"2", "10", "52", "100", "0.8"} | set(
     DATA_AS_OF.split("-"))
+
+
+def allowed_parameters_for_date(data_as_of):
+    """Return the allowed-parameter set for one report date."""
+    parts = None
+    try:
+        raw = str(data_as_of)
+        if raw.count("-") == 2:
+            parts = set(raw.split("-"))
+    except Exception:  # noqa: BLE001 - a bad date falls back to ATP
+        parts = None
+    if parts is None:
+        parts = set(DATA_AS_OF.split("-"))
+    return {"2", "10", "52", "100", "0.8"} | parts
 
 _NUMBER_RE = re.compile(r"\d+\.\d+|\d+")
 
@@ -154,7 +177,7 @@ def _check_tool_result(result, side_name):
     return None
 
 
-def build_scout_report(conn, player_a, player_b, surface=None, question=None):
+def build_scout_report(conn, player_a, player_b, surface=None, question=None, tour="atp"):
     """Build a templated scouting report from tool outputs only.
 
     Returns a dict with "text", "values", "tags", "surface_applied",
@@ -162,25 +185,32 @@ def build_scout_report(conn, player_a, player_b, surface=None, question=None):
     if any tool result is unusable. No number is invented here:
     "values" is the exact list of number strings that appear in
     "text", apart from ALLOWED_PARAMETERS and the date parts.
+
+    tour selects the database's tour: "atp" (default) or "wta".
+    The report's data-as-of date follows the tour.
     """
+    from db import normalize_tour
+
+    tour = normalize_tour(tour)
+    data_as_of = TOUR_DATA_AS_OF[tour]
     zh = detect_language(question) == "zh"
     if surface is not None and surface not in SURFACES:
         surface = None
 
-    prob = get_match_probability(conn, player_a, player_b, surface)
+    prob = get_match_probability(conn, player_a, player_b, surface, tour)
     err = _check_tool_result(prob, "match")
     if err is not None:
         return {"error": err, "candidates": prob.get("candidates") if isinstance(prob, dict) else None}
     if "player_a" not in prob or "player_b" not in prob:
         return {"error": "no_elo_row:match"}
 
-    elo_a = get_player_elo(conn, player_a)
-    elo_b = get_player_elo(conn, player_b)
-    form_a = get_player_form(conn, player_a)
-    form_b = get_player_form(conn, player_b)
-    record_a = get_player_surface_record(conn, player_a)
-    record_b = get_player_surface_record(conn, player_b)
-    h2h = get_head_to_head(conn, player_a, player_b)
+    elo_a = get_player_elo(conn, player_a, tour)
+    elo_b = get_player_elo(conn, player_b, tour)
+    form_a = get_player_form(conn, player_a, tour)
+    form_b = get_player_form(conn, player_b, tour)
+    record_a = get_player_surface_record(conn, player_a, tour)
+    record_b = get_player_surface_record(conn, player_b, tour)
+    h2h = get_head_to_head(conn, player_a, player_b, tour)
 
     for label, result in (
         ("elo_a", elo_a),
@@ -370,7 +400,7 @@ def build_scout_report(conn, player_a, player_b, surface=None, question=None):
     lines = []
     if zh:
         lines.append(f"{name_a} 对 {name_b}（{surface_label}）球探报告")
-        lines.append(f"数据截至 {DATA_AS_OF}，不是实时数据。")
+        lines.append(f"数据截至 {data_as_of}，不是实时数据。")
         tag_text = " ".join(tags)
         lines.append(f"最终概率（校准后）：{name_a} {prob_a_cal}，{name_b} {prob_b_cal} {tag_text}")
         lines.append(f"融合概率（校准前）：{name_a} {prob_a_blended}，{name_b} {prob_b_blended}。热门是 {favorite}。")
@@ -429,7 +459,7 @@ def build_scout_report(conn, player_a, player_b, surface=None, question=None):
         lines.append("来源与工具：球员 Elo、近期状态、交手记录、场地战绩、比赛概率，全部来自数据库查询，不是模型凭空写出。状态、局数、退赛、交手不进概率。")
     else:
         lines.append(f"Scouting report: {name_a} vs {name_b} ({surface_label})")
-        lines.append(f"Data as of {DATA_AS_OF}, not live.")
+        lines.append(f"Data as of {data_as_of}, not live.")
         tag_text = " ".join(tags)
         lines.append(f"Final probability (calibrated): {name_a} {prob_a_cal}, {name_b} {prob_b_cal} {tag_text}")
         lines.append(f"Blended probability (before calibration): {name_a} {prob_a_blended}, {name_b} {prob_b_blended}. Favorite is {favorite}.")
@@ -508,7 +538,7 @@ def build_scout_report(conn, player_a, player_b, surface=None, question=None):
             "record_b": record_b,
             "h2h": h2h,
         },
-        "data_as_of": DATA_AS_OF,
+        "data_as_of": data_as_of,
     }
 
 
@@ -538,7 +568,15 @@ def verify_scout_report(report):
         }
     text = report["text"]
     missing = [v for v in report["values"] if v not in text]
-    allowed = set(report["values"]) | ALLOWED_PARAMETERS
+    # The allowed date parts follow the report's own data_as_of,
+    # so a WTA report (2026-11-16) allows "11" and "16" while an
+    # ATP report (2026-12-07) allows "12" and "07". The module
+    # ALLOWED_PARAMETERS keeps the ATP set for backward
+    # compatibility; a report never inherits the other tour's
+    # date parts.
+    allowed = set(report["values"]) | allowed_parameters_for_date(
+        report.get("data_as_of")
+    )
     found = _NUMBER_RE.findall(text)
     unexpected = []
     for num in found:

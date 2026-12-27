@@ -52,7 +52,7 @@ def test_build_sample_markdown_includes_metadata_sources_trace_cost_coverage(mon
     markdown = weekly_sample.build_sample_markdown(_fake_report(), "Jannik Sinner", "Carlos Alcaraz", "Hard", 12.3)
     assert "Weekly sample scouting report" in markdown
     assert "Jannik Sinner vs Carlos Alcaraz" in markdown
-    assert "Data as of: 2026-11-16, not live" in markdown
+    assert "Data as of: 2026-12-07, not live" in markdown
     assert "LLM calls: 0" in markdown
     assert "LLM cost: $0.00" in markdown
     assert "12.3 ms" in markdown
@@ -87,10 +87,10 @@ def test_generate_sample_sinner_alcaraz_hard_on_real_db():
     with get_connection() as conn:
         markdown, report, latency_ms = weekly_sample.generate_sample(conn, "Jannik Sinner", "Carlos Alcaraz", "Hard")
     assert "Jannik Sinner vs Carlos Alcaraz" in markdown
-    assert "0.5847" in markdown
-    assert "0.6053" in markdown
+    assert "0.5819" in markdown
+    assert "0.6018" in markdown
     assert "Jannik Sinner" in markdown
-    assert "Data as of: 2026-11-16, not live" in markdown
+    assert "Data as of: 2026-12-07, not live" in markdown
     assert "LLM calls: 0" in markdown
     assert latency_ms > 0
     assert report["favorite"] == "Jannik Sinner"

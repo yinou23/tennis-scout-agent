@@ -125,6 +125,13 @@ details.card ul { margin: 8px 0 0; padding-left: 20px; }
   .surface-select { min-width: 0; width: 100%; }
   .generate-btn { margin-left: 0; width: 100%; }
   h1 { font-size: 26px; }
+  /* Mobile topbar: let the title take its own line and the three
+     controls wrap to the next row, so the title is not crushed to
+     three lines and the auto-refresh button keeps its pill shape
+     instead of collapsing into a tall circle (seen 2026-12-04). */
+  .topbar { flex-wrap: wrap; }
+  .topbar-right { flex-wrap: wrap; }
+  .header-auto-btn { white-space: nowrap; }
 }
 @media (max-width: 560px) {
   .avatar-lg { height: 80px; width: 80px; }
