@@ -30,7 +30,17 @@ One-shot protocol (same as ATP, agreed 2026-11-19):
   TEST. ret_self also gets the subgroup analysis (matches where
   the flag fires).
 
-Writes scripts/backtest/outputs/locked_test_wta.json (git-ignored).
+Writes scripts/backtest/outputs/locked_test_wta_wo_filtered.json (git-ignored).
+
+B10 (2026-12-30): walkovers are excluded from the TEST evaluation
+only; the validation refit gate stays unfiltered so it still
+reproduces the frozen validation Brier. The walkover flag is
+scripts/backtest/features.py parse_score (W/O / Walkover / bare
+"RET" / empty = no games played). WTA 2023-2024: the flag fires
+on 41 matches (40 explicit "W/O" plus 1 bare-"RET" no-games
+score). The frozen locked_test_wta.json is NEVER overwritten;
+the WO-filtered re-measurement goes to the new file
+locked_test_wta_wo_filtered.json. Mid-match RET stays in.
 Does not commit, does not push, does not touch ATP files, web/,
 or api.py.
 
@@ -55,6 +65,7 @@ from logreg import (  # noqa: E402
     fit_logreg,
     predict_proba,
 )
+from features import parse_score  # noqa: E402  (B10: walkover flag)
 from metrics import paired_diff, score_outcome  # noqa: E402
 from run_logreg_serve import _paired_vs_baseline, _p_winner  # noqa: E402
 from wta_load import get_wta_connection, load_matches_with_serve_wta  # noqa: E402
@@ -103,7 +114,24 @@ def main():
     rows = pickle.load(open(ROWS_CACHE, "rb"))
     train_rows = [r for r in rows if r["split"] == "train"]
     val_rows = [r for r in rows if r["split"] == "validate"]
-    test_rows = [r for r in rows if r["split"] == "test"]
+    # B10: exclude walkovers (0 points played) from the TEST
+    # evaluation. Matches are loaded here (early) so the filter
+    # can be built before scoring; the validation refit gate
+    # below stays unfiltered. Mid-match RET stays in.
+    conn = get_wta_connection()
+    matches = load_matches_with_serve_wta(conn, end_year=2026)
+    wo_keys = {(m["tourney_id"], m["match_num"]) for m in matches
+               if parse_score(m.get("score"))[4]}
+    wo_validate = sum(
+        1 for m in matches
+        if m["tourney_date"].year in (2023, 2024)
+        and (m["tourney_id"], m["match_num"]) in wo_keys)
+    test_rows_all = [r for r in rows if r["split"] == "test"]
+    wo_test = sum(1 for r in test_rows_all if r["key"] in wo_keys)
+    test_rows = [r for r in test_rows_all if r["key"] not in wo_keys]
+    print(f"Walkover filter (B10): validation window 2023-2024 "
+          f"walkovers={wo_validate}; test rows excluded={wo_test} "
+          f"of {len(test_rows_all)}")
     test25 = [r for r in test_rows if r["year"] == 2025]
     test26 = [r for r in test_rows if r["year"] == 2026]
     print(f"Rows: train={len(train_rows)} validate={len(val_rows)} "
@@ -152,8 +180,7 @@ def main():
               f"model={m['brier']:.4f} D={p['D']:.4f} z={p['z']:.2f}")
 
     # --- market gap (2025 + 2026H1, closing and opening) ---
-    conn = get_wta_connection()
-    matches = load_matches_with_serve_wta(conn, end_year=2026)
+    # matches were already loaded above for the B10 walkover filter.
     # Restrict to scored matches (main-tour non-team) for coverage:
     # the row cache keys are the scored test matches.
     test_pos = {r["key"]: i for i, r in enumerate(test_rows)}
@@ -257,6 +284,18 @@ def main():
         "frozen_val_brier": FROZEN_VAL_BRIER,
         "refit_val_brier": val_brier,
         "refit_max_coef_diff": max_coef_diff,
+        # B10: WO-filtered re-measurement. The frozen
+        # locked_test_wta.json is NOT overwritten; this file is
+        # the new, separate record of the filtered evaluation.
+        "walkover_filter": {
+            "excluded_test_rows": wo_test,
+            "test_rows_before_filter": len(test_rows_all),
+            "walkovers_validation_window_2023_2024": wo_validate,
+            "note": "Walkovers (parse_score walkover flag: W/O / "
+                    "Walkover / bare RET / empty score) excluded "
+                    "from the TEST evaluation only; validation "
+                    "refit gate unfiltered; mid-match RET stays in.",
+        },
         "test": {"n": len(test_rows), "n_2025": len(test25),
                  "n_2026": len(test26),
                  "baseline": base, "model": model, "paired": paired,
@@ -264,8 +303,9 @@ def main():
         "market": market,
         "candidates": cand_results,
     }
-    (OUT_DIR / "locked_test_wta.json").write_text(json.dumps(out, indent=1))
-    print("wrote scripts/backtest/outputs/locked_test_wta.json")
+    (OUT_DIR / "locked_test_wta_wo_filtered.json").write_text(json.dumps(out, indent=1))
+    print("wrote scripts/backtest/outputs/locked_test_wta_wo_filtered.json "
+          "(frozen locked_test_wta.json untouched)")
 
 
 if __name__ == "__main__":

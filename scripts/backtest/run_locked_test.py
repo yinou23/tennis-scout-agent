@@ -24,7 +24,21 @@ One-shot protocol (agreed 2026-11-19, data merged 2026-11-24):
   and the Glicko gate need columns outside the round-4 build and are
   NOT re-checked here; they stay candidates for a follow-up.
 
-Writes scripts/backtest/outputs/locked_test.json (git-ignored).
+Writes scripts/backtest/outputs/locked_test_wo_filtered.json (git-ignored).
+
+B10 (2026-12-30): walkovers are excluded from the TEST evaluation
+only. The validation refit gate above is deliberately UNFILTERED
+(it must reproduce the frozen validation Brier, which was computed
+with walkovers in). The test rows are filtered by the walkover
+flag from scripts/backtest/features.py parse_score (score "W/O" /
+"Walkover" / bare "RET" / empty = no games played). In the
+2023-2024 ATP validation window that flag fires on exactly 40
+matches (verified against data/tsa.db; all 40 are explicit "W/O"
+scores, no bare-RET or empty scores there). The frozen
+scripts/backtest/outputs/locked_test.json is NEVER overwritten by
+this run: the WO-filtered re-measurement goes to the new file
+locked_test_wo_filtered.json. Mid-match RET (>= 1 point played)
+stays IN the evaluation, per Carbon section 31 Q5.
 
 Usage (repo root, project venv):
     .venv/bin/python -m scripts.backtest.run_locked_test
@@ -42,6 +56,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from align import align_matches  # noqa: E402
 from db import get_connection  # noqa: E402
+from features import parse_score  # noqa: E402  (B10: walkover flag)
 from logreg import (  # noqa: E402
     COL,
     Standardizer,
@@ -134,7 +149,23 @@ def main():
     rows, cov = build_rows(matches, dob, tour_mean_min, rankings)
     train_rows = [r for r in rows if r["split"] == "train"]
     val_rows = [r for r in rows if r["split"] == "validate"]
-    test_rows = [r for r in rows if r["split"] == "test"]
+    # B10: exclude walkovers (0 points played) from the TEST
+    # evaluation. The validation refit gate above stays
+    # unfiltered so it still reproduces the frozen validation
+    # Brier. Mid-match RET stays in (Carbon section 31 Q5).
+    wo_keys = {(m["tourney_id"], m["match_num"]) for m in matches
+               if parse_score(m.get("score"))[4]}
+    wo_validate = sum(
+        1 for m in matches
+        if m["tourney_date"].year in (2023, 2024)
+        and (m["tourney_id"], m["match_num"]) in wo_keys)
+    test_rows_all = [r for r in rows if r["split"] == "test"]
+    wo_test = sum(1 for r in test_rows_all if r["key"] in wo_keys)
+    test_rows = [r for r in test_rows_all if r["key"] not in wo_keys]
+    print(f"Walkover filter (B10): validation window 2023-2024 "
+          f"walkovers={wo_validate} (excluded from Elo walk, not "
+          f"from the refit gate); test rows excluded={wo_test} "
+          f"of {len(test_rows_all)}")
     test25 = [r for r in test_rows if r["year"] == 2025]
     test26 = [r for r in test_rows if r["year"] == 2026]
     print(f"Rows: train={len(train_rows)} validate={len(val_rows)} "
@@ -239,6 +270,18 @@ def main():
         "frozen_val_brier": FROZEN_VAL_BRIER,
         "refit_val_brier": val_brier,
         "refit_max_coef_diff": max_coef_diff,
+        # B10: WO-filtered re-measurement. The frozen
+        # locked_test.json is NOT overwritten; this file is the
+        # new, separate record of the filtered evaluation.
+        "walkover_filter": {
+            "excluded_test_rows": wo_test,
+            "test_rows_before_filter": len(test_rows_all),
+            "walkovers_validation_window_2023_2024": wo_validate,
+            "note": "Walkovers (parse_score walkover flag: W/O / "
+                    "Walkover / bare RET / empty score) excluded "
+                    "from the TEST evaluation only; validation "
+                    "refit gate unfiltered; mid-match RET stays in.",
+        },
         "test": {"n": len(test_rows), "n_2025": len(test25),
                  "n_2026": len(test26),
                  "baseline": base, "model": model, "paired": paired,
@@ -247,8 +290,9 @@ def main():
         "candidates": cand_results,
         "coverage": cov,
     }
-    (OUT_DIR / "locked_test.json").write_text(json.dumps(out, indent=1))
-    print("wrote scripts/backtest/outputs/locked_test.json")
+    (OUT_DIR / "locked_test_wo_filtered.json").write_text(json.dumps(out, indent=1))
+    print("wrote scripts/backtest/outputs/locked_test_wo_filtered.json "
+          "(frozen locked_test.json untouched)")
 
 
 if __name__ == "__main__":

@@ -9,6 +9,18 @@ Reads atp_matches in chronological order (tourney_date, tourney_id,
 match_num ascending; match_num ascending is early rounds first
 inside a tournament). Every player starts at 1500.0, K = 32.
 
+Walkovers (B10, 2026-12-30): a pre-match walkover (score "W/O",
+0 points played) does NOT update Elo -- the withdrawing side
+loses no points for a match never played. Mid-match retirements
+(score contains RET with games played) DO update Elo, per
+Carbon section 31 Q5. Every history row records outcome_status
+('COMPLETED' / 'RET' / 'WO' / 'CANCELLED') and the raw score
+string (score_raw), so the Elo walk is auditable. A bare "RET"
+score (no games) counts as 'WO' for Elo purposes (no points
+played), mirroring scripts/backtest/features.py parse_score.
+This filter applies to the LIVE 2027 Elo walk going forward; it
+does NOT recompute or overwrite the frozen 2026 baseline.
+
 Writes two tables (dropped and recreated, so rerunning is clean):
 - atp_elo_history: one row per match, with both players' Elo
   before and after, and the pre-match expected winner probability.
@@ -34,6 +46,28 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from elo import INITIAL_ELO, DEFAULT_K, update_elo  # noqa: E402
 
 
+def outcome_status(score):
+    """B10: outcome status of a Sackmann score string.
+
+    'WO' -- pre-match walkover ("W/O" / "WO" / "Walkover", bare
+    "RET", or empty: 0 points played). 'RET' -- mid-match
+    retirement (RET with games played). 'COMPLETED' -- anything
+    else. 'CANCELLED' is in the enum for completeness (Carbon
+    section 31 Q5); Sackmann match rows carry no cancelled
+    matches (winner/loser are non-null), so it never fires here.
+    Mirrors scripts/backtest/features.py parse_score, which also
+    treats bare "RET" / empty scores as walkover (no games).
+    """
+    if score is None:
+        return "WO"
+    s = str(score).strip()
+    if s == "" or s in ("W/O", "WO", "Walkover") or s.upper() == "RET":
+        return "WO"
+    if "RET" in s.upper():
+        return "RET"
+    return "COMPLETED"
+
+
 def main():
     database_url = os.environ.get("DATABASE_URL")
     if not database_url:
@@ -43,7 +77,7 @@ def main():
     with psycopg.connect(database_url) as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT tourney_id, match_num, tourney_date, winner_id, loser_id "
+                "SELECT tourney_id, match_num, tourney_date, winner_id, loser_id, score "
                 "FROM atp_matches "
                 "WHERE winner_id IS NOT NULL AND loser_id IS NOT NULL "
                 "ORDER BY tourney_date, tourney_id, match_num"
@@ -55,9 +89,27 @@ def main():
         matches_played = {}
         last_date = {}
         history = []
-        for tourney_id, match_num, tourney_date, winner_id, loser_id in matches:
+        n_wo = 0
+        n_ret = 0
+        for tourney_id, match_num, tourney_date, winner_id, loser_id, score in matches:
+            status = outcome_status(score)
             w = ratings.get(winner_id, INITIAL_ELO)
             l = ratings.get(loser_id, INITIAL_ELO)
+            if status == "WO":
+                # B10: a walkover never happened as a match: no Elo
+                # move, no match counted, no last-date update. The
+                # row is still recorded (ratings unchanged, expected
+                # NULL -- no expectation was computed) so the
+                # history is complete and auditable.
+                n_wo += 1
+                history.append(
+                    (tourney_id, match_num, tourney_date, winner_id, loser_id,
+                     w, l, w, l, None, status, score)
+                )
+                continue
+            if status == "RET":
+                # Mid-match RET (>= 1 point played) IS an Elo match.
+                n_ret += 1
             w_new, l_new, expected = update_elo(w, l, k=DEFAULT_K)
             ratings[winner_id] = w_new
             ratings[loser_id] = l_new
@@ -66,8 +118,11 @@ def main():
             last_date[winner_id] = tourney_date
             last_date[loser_id] = tourney_date
             history.append(
-                (tourney_id, match_num, tourney_date, winner_id, loser_id, w, l, w_new, l_new, expected)
+                (tourney_id, match_num, tourney_date, winner_id, loser_id,
+                 w, l, w_new, l_new, expected, status, score)
             )
+        print(f"Walkovers excluded from Elo (B10): {n_wo}; "
+              f"mid-match retirements included: {n_ret}")
 
         with conn.cursor() as cur:
             cur.execute("DROP TABLE IF EXISTS atp_elo_history CASCADE")
@@ -85,6 +140,8 @@ def main():
                     winner_elo_after     NUMERIC,
                     loser_elo_after      NUMERIC,
                     expected_winner_prob NUMERIC,
+                    outcome_status       TEXT,
+                    score_raw            TEXT,
                     PRIMARY KEY (tourney_id, match_num)
                 )
                 """
@@ -104,7 +161,7 @@ def main():
             cur.execute("CREATE INDEX idx_elo_history_date ON atp_elo_history (tourney_date)")
             for i in range(0, len(history), 5000):
                 cur.executemany(
-                    "INSERT INTO atp_elo_history VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                    "INSERT INTO atp_elo_history VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                     history[i : i + 5000],
                 )
             cur.executemany(
