@@ -1,5 +1,9 @@
 """ATP 20-column logreg scorer (TSA Phase C, Worker 1 C0). Stdlib only.
 
+SUPERSEDED (Phase D, D3e, 2026-12-30) by twentytwo_col.py (the locked
+ATP 22-col model). Kept so rows recorded before the lock can still be
+reproduced; snapshot.py no longer calls this module.
+
 Frozen model: scripts/backtest/outputs/logreg_round4.json 'final'
 (20 adopted columns, C=0.01, l1_ratio=0.0, NO intercept). The fitted
 coefficients apply to TRAIN-standardised features (train 2001-2022

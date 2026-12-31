@@ -76,17 +76,22 @@ Sources:
                    MAX(tourney_date); elo_data_lag_hours is
                    recorded on every row (hours from that max
                    date to now).
-  LOCAL 20-col  -> ATP only (C0, 2026-12-30): prob_20col_a/b
-                   from local_scorer.get_20col_probability,
-                   the frozen 20-col logreg
-                   (scripts/paper_trading/twenty_col.py) over a
-                   full-history replay of the local atp DB
-                   (~5 s per run, cached per DB version). The
-                   model_version column still names the Elo
-                   arm; the 20-col version is
-                   twenty_col.MODEL_VERSION. WTA rows get NULL
-                   20-col probs (the WTA 13-col model failed
-                   its locked test, z=-0.97).
+  LOCAL locked   -> (D3e/D3f, 2026-12-30): the locked 2027 logreg
+                   models -- ATP 22-col (twentytwo_col.py) and WTA
+                   20-col (wta_twenty_col.py) -- via
+                   local_scorer.get_locked_probability, over a
+                   full-history replay of the local tour DB
+                   (~5-10 s per run, cached per DB version +
+                   weekly CSV fingerprint). Recorded as
+                   prob_20col_a/b: the COLUMN NAME is retained
+                   from the C0 20-col arm because the frozen
+                   evidence gate is judged from these columns;
+                   the per-row locked_model_version column names
+                   the exact model (ATP 22-col / WTA 20-col).
+                   The old 20-col arm (twenty_col.py) is
+                   superseded and no longer called; WTA rows now
+                   get locked probs too (previously NULL: the WTA
+                   13-col model had failed its locked test).
   LOCAL news    -> (C4b, 2026-12-30): news-adjusted probabilities
                    for both arms from news_adjust.py (route-1,
                    scoring version event-route1-20261230), as of
@@ -102,8 +107,9 @@ Sources:
                    contributing event for either player) records
                    NULL adjusted probs and an empty contribution
                    and never touches the base probabilities.
-                   WTA rows get Elo+News only (20-col+News
-                   stays NULL: no WTA 20-col arm). These columns
+                   The prob_20col_news_* keys now carry the
+                   news-adjusted LOCKED-arm probs (same frozen
+                   column names as above). These columns
                    are what the frozen evidence gate
                    (files/evidence-gate-2027.md) is judged from:
                    S_flag is |news_delta_logit| >= 0.02, anchors
@@ -213,6 +219,7 @@ CREATE TABLE IF NOT EXISTS snapshots (
     surface_applied INTEGER,
     start_time TEXT,
     model_version TEXT NOT NULL,
+    locked_model_version TEXT,
     model_data_as_of TEXT,
     model_prob_a REAL,
     model_prob_b REAL,
@@ -474,6 +481,9 @@ def ensure_schema(conn):
             conn.execute(f"ALTER TABLE snapshots ADD COLUMN {col} REAL")
     # C4b: news-adjusted arms + per-match contribution. Same
     # treatment: old rows keep NULLs / empty contribution.
+    # D3e/D3f: the locked-model version string, recorded per row.
+    if "locked_model_version" not in scols:
+        conn.execute("ALTER TABLE snapshots ADD COLUMN locked_model_version TEXT")
     for col, ddl in (
         ("prob_elo_news_a", "REAL"), ("prob_elo_news_b", "REAL"),
         ("prob_elo_news_sub_a", "REAL"), ("prob_elo_news_sub_b", "REAL"),
@@ -566,21 +576,21 @@ def _due_anchors(conn, tournament, player_a, player_b, start_time, now):
 
 
 def _local_model_values(player_a, player_b, surface, tour, data_dir, now,
-                        match_date=None, best_of=3):
-    """Model probs from nd's LOCAL DBs via local_scorer (A3 + C0 + C4b).
+                        match_date=None, best_of=3, tournament=None):
+    """Model probs from nd's LOCAL DBs via local_scorer (A3 + D3e/D3f + C4b).
 
     Returns a dict with the Elo arm (model_a/b, model_a/b_bl,
-    model_as_of, surface_applied, lag_hours), the 20-col arm
-    (prob_20col_a/b, ATP only), the overall Elo ratings (elo_a/b,
-    for the eval-DB writer), and the news arm (prob_*_news_* and
-    news_* keys from news_adjust.adjust_match_probs, as of the
-    snapshot time `now`). error is None on success; a 20-col
-    failure is reported in the error string as a "20col:..."
-    suffix and leaves the Elo values intact (the Elo arm never
-    depends on the 20-col arm). A news failure leaves the news
-    keys NULL and the base probs intact (the news arm never
-    touches the base arms). For WTA the 20-col arm is not
-    applicable and its values are NULL with no error. A failure
+    model_as_of, surface_applied, lag_hours), the locked logreg arm
+    (prob_20col_a/b -- column name retained from C0, see header;
+    ATP 22-col + WTA 20-col, with locked_model_version naming the
+    exact model), the overall Elo ratings (elo_a/b, for the
+    eval-DB writer), and the news arm (prob_*_news_* and news_*
+    keys from news_adjust.adjust_match_probs, as of the snapshot
+    time `now`). error is None on success; a locked-arm failure is
+    reported in the error string as a "locked:..." suffix and leaves
+    the Elo values intact (the Elo arm never depends on the locked
+    arm). A news failure leaves the news keys NULL and the base
+    probs intact (the news arm never touches the base arms). A failure
     is a NULL row with report_error set, never a crash.
     """
     out = {
@@ -588,6 +598,7 @@ def _local_model_values(player_a, player_b, surface, tour, data_dir, now,
         "model_b_bl": None, "model_as_of": None, "surface_applied": None,
         "lag_hours": None, "error": None,
         "prob_20col_a": None, "prob_20col_b": None,
+        "locked_model_version": None,
         "elo_a": None, "elo_b": None,
         "prob_elo_news_a": None, "prob_elo_news_b": None,
         "prob_elo_news_sub_a": None, "prob_elo_news_sub_b": None,
@@ -628,28 +639,34 @@ def _local_model_values(player_a, player_b, surface, tour, data_dir, now,
             # exists in the players table but has no Elo row.
             out["error"] = f"local_no_elo:{res.get('name')}"
             return out
-        # C0: 20-col arm (ATP only; same conn, state cached per DB file).
+        # D3e/D3f: locked arm (ATP 22-col + WTA 20-col; same conn,
+        # state cached per DB file + weekly CSV fingerprint).
         # The Elo values above are final whatever happens here.
-        prob20_a = prob20_b = None
-        err20 = None
-        if tour == "atp":
-            try:
-                r20 = local_scorer.get_20col_probability(
-                    conn, player_a, player_b, surface, match_date,
-                    best_of=best_of, tour=tour, data_dir=data_dir)
-            except Exception as exc:  # noqa: BLE001
-                r20 = {"error": f"20col:{exc}"}
-            if isinstance(r20, dict) and "prob_a_20col" in r20:
-                prob20_a, prob20_b = r20["prob_a_20col"], r20["prob_b_20col"]
-            elif isinstance(r20, dict) and r20.get("ambiguous"):
-                cands = r20.get("candidates") or []
-                names = ", ".join(c.get("name", "?") for c in cands)
-                err20 = f"20col_ambiguous:{r20.get('side')}:{names}"
-            elif isinstance(r20, dict) and r20.get("error"):
-                err20 = str(r20["error"])
-            elif r20 is None:
-                err20 = "20col_no_player"
-        out["error"] = err20
+        # prob_20col_a/b keep the C0 column name (frozen evidence
+        # gate); locked_model_version names the exact model.
+        prob_locked_a = prob_locked_b = None
+        locked_version = None
+        err_locked = None
+        try:
+            rlocked = local_scorer.get_locked_probability(
+                conn, player_a, player_b, surface, match_date,
+                best_of=best_of, tour=tour, data_dir=data_dir,
+                tournament=tournament)
+        except Exception as exc:  # noqa: BLE001
+            rlocked = {"error": f"locked:{exc}"}
+        if isinstance(rlocked, dict) and "prob_a_locked" in rlocked:
+            prob_locked_a = rlocked["prob_a_locked"]
+            prob_locked_b = rlocked["prob_b_locked"]
+            locked_version = rlocked.get("model")
+        elif isinstance(rlocked, dict) and rlocked.get("ambiguous"):
+            cands = rlocked.get("candidates") or []
+            names = ", ".join(c.get("name", "?") for c in cands)
+            err_locked = f"locked_ambiguous:{rlocked.get('side')}:{names}"
+        elif isinstance(rlocked, dict) and rlocked.get("error"):
+            err_locked = str(rlocked["error"])
+        elif rlocked is None:
+            err_locked = "locked_no_player"
+        out["error"] = err_locked
         pa = res["player_a"]
         pb = res["player_b"]
         applied = 1 if (surface is not None and pa.get("surface_elo") is not None
@@ -661,8 +678,9 @@ def _local_model_values(player_a, player_b, surface, tour, data_dir, now,
             "model_b_bl": res["prob_b_blended"],
             "model_as_of": res.get("data_as_of"),
             "surface_applied": applied,
-            "prob_20col_a": prob20_a,
-            "prob_20col_b": prob20_b,
+            "prob_20col_a": prob_locked_a,
+            "prob_20col_b": prob_locked_b,
+            "locked_model_version": locked_version,
             "elo_a": pa.get("overall_elo"),
             "elo_b": pb.get("overall_elo"),
         })
@@ -671,15 +689,18 @@ def _local_model_values(player_a, player_b, surface, tour, data_dir, now,
         # (/Users/claw/tsa/data/news-events.json); news_adjust
         # resolves it and falls back to the repo copy. A news
         # failure keeps the NULLs above; the base arms are final
-        # whatever happens here.
+        # whatever happens here. The logreg base passed here is
+        # the LOCKED-arm prob; the parameter keeps its C0 name
+        # (p_20col_a) because the output keys are the frozen
+        # prob_20col_news_* columns.
         if news_adjust is not None:
             try:
                 news = news_adjust.adjust_match_probs(
-                    out["model_a"], prob20_a, player_a, player_b, now,
+                    out["model_a"], prob_locked_a, player_a, player_b, now,
                     data_dir=data_dir)
             except Exception as exc:  # noqa: BLE001
                 news = None
-                out["error"] = (f"{err20};news:{exc}" if err20
+                out["error"] = (f"{err_locked};news:{exc}" if err_locked
                                 else f"news:{exc}")
             if news:
                 out.update(news)
@@ -691,23 +712,24 @@ def _local_model_values(player_a, player_b, surface, tour, data_dir, now,
 def _fetch_match_values(api_base, player_a, player_b, surface,
                         tour="atp", data_dir=None, now=None,
                         match_date=None, tournament=None):
-    """Fetch model probs (LOCAL Elo, A3; LOCAL 20-col, C0; LOCAL news,
-    C4b) and market prices.
+    """Fetch model probs (LOCAL Elo, A3; LOCAL locked logreg, D3e/D3f;
+    LOCAL news, C4b) and market prices.
 
     /market still comes from Cloud Run (live prices, not frozen
     data). The model probabilities come from nd's local DBs, NOT
     from POST /report (removed: Cloud Run's DBs are frozen at
     build time, Dec 2026). match_date is the match date (ISO
-    string) for the 20-col fatigue windows; tournament feeds the
-    best-of-5 inference for the 20-col arm. Returns a dict of the
-    values one snapshot row needs. Failures become NULLs with
-    report_error set, never a crash.
+    string) for the locked-arm fatigue windows; tournament feeds
+    the best-of-5 inference and the ATP home country for the
+    locked arm. Returns a dict of the values one snapshot row
+    needs. Failures become NULLs with report_error set, never a crash.
     """
     out = {
         "model_a": None, "model_b": None, "model_a_bl": None, "model_b_bl": None,
         "model_as_of": None, "surface_applied": None, "report_error": None,
         "lag_hours": None,
         "prob_20col_a": None, "prob_20col_b": None,
+        "locked_model_version": None,
         "elo_a": None, "elo_b": None,
         "prob_elo_news_a": None, "prob_elo_news_b": None,
         "prob_elo_news_sub_a": None, "prob_elo_news_sub_b": None,
@@ -721,7 +743,8 @@ def _fetch_match_values(api_base, player_a, player_b, surface,
     }
     local = _local_model_values(
         player_a, player_b, surface, tour, data_dir, now,
-        match_date=match_date, best_of=_best_of_for(tournament))
+        match_date=match_date, best_of=_best_of_for(tournament),
+        tournament=tournament)
     out.update(local)
     out["report_error"] = local.get("error")
     m_status, m_payload, m_err = _http_json(
@@ -755,6 +778,7 @@ def _insert_snapshot(conn, snapshot_time, hour, anchor, match_date, tournament,
     row = (
         snapshot_time, hour, anchor, match_date, tournament, player_a, player_b,
         surface, values["surface_applied"], start_time, MODEL_VERSION,
+        values.get("locked_model_version"),
         values["model_as_of"],
         values["model_a"], values["model_b"],
         values["model_a_bl"], values["model_b_bl"],
@@ -776,7 +800,7 @@ def _insert_snapshot(conn, snapshot_time, hour, anchor, match_date, tournament,
             """INSERT OR IGNORE INTO snapshots (
                 snapshot_time, snapshot_hour, anchor, match_date, tournament,
                 player_a, player_b, surface, surface_applied, start_time,
-                model_version, model_data_as_of,
+                model_version, locked_model_version, model_data_as_of,
                 model_prob_a, model_prob_b,
                 model_prob_a_blended, model_prob_b_blended,
                 prob_20col_a, prob_20col_b,
@@ -789,7 +813,7 @@ def _insert_snapshot(conn, snapshot_time, hour, anchor, match_date, tournament,
                 kalshi_prob_a, kalshi_prob_b, kalshi_price_cents,
                 kalshi_volume, kalshi_ticker, kalshi_fetched_at,
                 report_error, elo_data_lag_hours
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             row,
         )
         conn.commit()
@@ -826,6 +850,7 @@ _EVAL_NEWS_COLUMNS = (
     ("news_delta_logit", "REAL"),
     ("news_delta_pp", "REAL"),
     ("news_event_ids", "TEXT"),
+    ("locked_model_version", "TEXT"),
 )
 
 
@@ -846,6 +871,7 @@ def _ensure_eval_schema(conn):
             surface TEXT,
             start_time TEXT,
             model_version TEXT,
+            locked_model_version TEXT,
             model_data_as_of TEXT,
             elo_data_lag_hours REAL,
             elo_a REAL,
@@ -898,7 +924,8 @@ def _write_eval_snapshot(eval_conn, snapshot_time, anchor, tour, match_date,
         eval_conn.execute(
             """INSERT INTO prediction_snapshots (
                 snapshot_time, anchor, tour, tournament, player_a, player_b,
-                surface, start_time, model_version, model_data_as_of,
+                surface, start_time, model_version, locked_model_version,
+                model_data_as_of,
                 elo_data_lag_hours, elo_a, elo_b,
                 model_prob_a, model_prob_b,
                 prob_a_elo_news, prob_b_elo_news,
@@ -908,10 +935,12 @@ def _write_eval_snapshot(eval_conn, snapshot_time, anchor, tour, match_date,
                 prob_a_20col_news_sub, prob_b_20col_news_sub,
                 news_delta_logit, news_delta_pp, news_event_ids,
                 is_focus_match
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)""",
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)""",
             (
                 snapshot_time, anchor, tour, tournament, player_a, player_b,
-                surface, start_time, MODEL_VERSION, values["model_as_of"],
+                surface, start_time, MODEL_VERSION,
+                values.get("locked_model_version"),
+                values["model_as_of"],
                 values.get("lag_hours"), values.get("elo_a"), values.get("elo_b"),
                 values["model_a"], values["model_b"],
                 values.get("prob_elo_news_a"), values.get("prob_elo_news_b"),
@@ -1035,9 +1064,9 @@ def snapshot_once(api_base, db_path, now=None, data_dir=None, tour="atp",
                         f"[{snapshot_time}] recorded [{anchor}]: {player_a} vs {player_b} "
                         f"({tournament}, surface={surface}, applied={values['surface_applied']}) "
                         f"model={values['model_a']}/{values['model_b']} "
-                        f"20col={values.get('prob_20col_a')}/{values.get('prob_20col_b')} "
+                        f"locked={values.get('prob_20col_a')}/{values.get('prob_20col_b')} "
                         f"elo+news={values.get('prob_elo_news_a')}/{values.get('prob_elo_news_b')} "
-                        f"20col+news={values.get('prob_20col_news_a')}/{values.get('prob_20col_news_b')} "
+                        f"locked+news={values.get('prob_20col_news_a')}/{values.get('prob_20col_news_b')} "
                         f"news_dlogit={values.get('news_delta_logit')} "
                         f"news_dpp={values.get('news_delta_pp')} "
                         f"news_events={values.get('news_event_ids')} "

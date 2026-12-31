@@ -79,10 +79,11 @@ new times.
 | surface | surface requested (Hard/Clay/Grass/Carpet/NULL) |
 | surface_applied | 1 = model used the surface, 0 = overall-Elo-only, NULL = unknown |
 | model_version | constant, from tennis_tools.py: "K32 overall Elo + surface blend prior100 + calibration a=0.8, b=0.0" |
+| locked_model_version | locked logreg arm for the tour: "22-col logreg (logreg_round4_atp_d1d2_z10_homeglicko.json final), C=0.01 l1=0.0, no intercept" (ATP) or "20-col logreg (logreg_round4_wta_d1d2_z10.json final), C=1.0 l1=0.0, no intercept" (WTA); NULL when the locked arm failed (see report_error) |
 | model_data_as_of | from the /report summary (2026-05-25 at last check) |
 | model_prob_a/b, model_prob_a/b_blended | summary prob_a/b_calibrated and prob_a/b_blended (0-1) |
-| prob_20col_a/b | frozen ATP 20-col logreg (C0); NULL on WTA |
-| prob_elo_news_a/b, prob_20col_news_a/b | news-adjusted arms (C4b, route-1 event-route1-20261230): sigmoid(logit(base) + delta_match); 20-col+News NULL on WTA |
+| prob_20col_a/b | locked logreg arm (D3e/D3f): ATP 22-col / WTA 20-col. Column name retained from the C0 20-col arm because the frozen evidence gate is judged from these columns; locked_model_version names the exact model. Rows before 2026-12-30 hold the old frozen ATP 20-col (WTA NULL). |
+| prob_elo_news_a/b, prob_20col_news_a/b | news-adjusted arms (C4b, route-1 event-route1-20261230): sigmoid(logit(base) + delta_match); prob_20col_news_* now carry the news-adjusted locked-arm probs (both tours) |
 | prob_elo_news_sub_a/b, prob_20col_news_sub_a/b | conservative sub-arms (C4b): same with delta_match clipped to ±0.20067 logit |
 | news_delta_logit | per-match contribution delta_match (A−B, clipped ±0.50 logit), as of snapshot_time; S_flag is \|delta\| ≥ 0.02 (evidence gate) |
 | news_delta_pp | 100·(sigmoid(delta_match) − 0.5): the pp shift at a 50% baseline |

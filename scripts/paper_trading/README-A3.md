@@ -157,6 +157,17 @@ VM dev files if needed).
 
 ## Arms implemented (stretch — honest status)
 
+> Update (D3e/D3f, 2026-12-30): this section predates C0/C4b and is
+> stale as written. Current state: the 20-col arm WAS implemented
+> (C0, `twenty_col.py` + `local_scorer.get_20col_probability`), the
+> news arms WERE implemented (C4b, `news_adjust.py`, route-1
+> event-route1-20261230), and both are now superseded by the locked
+> arm -- ATP 22-col (`twentytwo_col.py`) + WTA 20-col
+> (`wta_twenty_col.py`) via `local_scorer.get_locked_probability`,
+> recorded as prob_20col_a/b (column name retained for the frozen
+> evidence gate) with `locked_model_version` naming the exact model.
+> The bullets below are the pre-C0 status, kept for history.
+
 - IMPLEMENTED: baseline arm only (Elo blend + calibration) in
   `snapshot.py` + `local_scorer.py`, and as `model_prob_a/b` in
   `tsa_eval.db prediction_snapshots`.

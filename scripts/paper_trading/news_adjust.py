@@ -2,7 +2,7 @@
 
 Computes, for one match, the route-1 news delta as of the PREDICTION
 time (snapshot_time) and the news-adjusted probabilities for each
-base arm (Elo, 20-col). Stdlib only.
+base arm (Elo, locked logreg). Stdlib only.
 
 Design (frozen route-1, Carbon; see scripts/build_news_events.py):
   delta_e(t) = direction * Gate_entity * Gate_channel * M(sev)
@@ -362,9 +362,11 @@ def adjust_match_probs(p_elo_a, p_20col_a, player_a, player_b,
     """Adjusted probabilities for both arms, or all-None on failure.
 
     p_elo_a / p_20col_a are player A's base probabilities (0-1);
-    p_20col_a may be None (WTA: the 20-col arm does not exist, so
-    only the Elo+News arms are recorded and 20-col+News stays
-    NULL). Returns a dict with the snapshot columns:
+    p_20col_a is the locked logreg arm (ATP 22-col / WTA 20-col,
+    D3e/D3f; the key name is retained from the C0 20-col arm) and
+    may be None when the locked arm failed, in which case only the
+    Elo+News arms are recorded and 20-col+News stays NULL.
+    Returns a dict with the snapshot columns:
     prob_elo_news_a/b, prob_elo_news_sub_a/b,
     prob_20col_news_a/b, prob_20col_news_sub_a/b,
     news_delta_logit, news_delta_pp, news_event_ids (JSON string).

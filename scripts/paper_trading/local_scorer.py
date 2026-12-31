@@ -36,6 +36,9 @@ from pathlib import Path
 # logreg_round4 20-col model. Imported lazily-tolerant: if the
 # module is missing the Elo arm still works and the 20-col arm
 # reports local_20col_missing.
+# SUPERSEDED (Phase D, D3e, 2026-12-30) by the locked arm below
+# (ATP 22-col / WTA 20-col). Kept so rows recorded before the lock
+# can still be reproduced; snapshot.py no longer calls it.
 try:
     import twenty_col
 except ImportError:  # pragma: no cover - module lives beside this file
@@ -44,6 +47,26 @@ except ImportError:  # pragma: no cover - module lives beside this file
         import twenty_col
     except ImportError:
         twenty_col = None
+
+# Locked arm (Phase D, D3e/D3f): the locked 2027 models -- ATP 22-col
+# (twentytwo_col.py) and WTA 20-col (wta_twenty_col.py). Same
+# lazy-tolerant import pattern as the 20-col arm above.
+try:
+    import twentytwo_col
+except ImportError:  # pragma: no cover - module lives beside this file
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        import twentytwo_col
+    except ImportError:
+        twentytwo_col = None
+try:
+    import wta_twenty_col
+except ImportError:  # pragma: no cover - module lives beside this file
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        import wta_twenty_col
+    except ImportError:
+        wta_twenty_col = None
 
 INITIAL_ELO = 1500.0
 DEFAULT_K = 32.0
@@ -266,6 +289,7 @@ def open_db(tour="atp"):
 # 20-col arm (Phase C): frozen ATP logreg, see twenty_col.py.
 # ATP ONLY -- the WTA 13-col model failed its locked test (z=-0.97),
 # so tour="wta" returns None (not applicable), never a WTA number.
+# SUPERSEDED (Phase D, D3e, 2026-12-30) by the locked arm below.
 # ---------------------------------------------------------------------------
 
 # Cache of built TwentyColState, keyed by (db path, mtime_ns, size):
@@ -387,6 +411,177 @@ def get_20col_probability(conn, name_a, name_b, surface=None,
         "prob_a_20col": round(float(p_a), 4),
         "prob_b_20col": round(float(1.0 - p_a), 4),
         "model": twenty_col.MODEL_VERSION,
+        "features": {k: round(float(v), 4) for k, v in feats.items()},
+        "data_as_of": data_as_of(conn, tour),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Locked arm (Phase D, D3e/D3f): locked 2027 logreg models.
+# ATP 22-col (twentytwo_col.py) + WTA 20-col (wta_twenty_col.py).
+# This is the default logreg arm: snapshot.py records its probs as
+# prob_locked_a/b. The 20-col arm above is superseded and kept only
+# for reproducing pre-lock rows.
+# ---------------------------------------------------------------------------
+
+# Cache of built locked states, keyed by (tour, db path, mtime_ns,
+# size, weekly fingerprint): a full-history replay is ~5-10 s, so
+# one replay per snapshot run is accepted and shared by every match
+# in that run. The key invalidates when the DB file changes
+# (ingestion) or the weekly ranking CSVs change (refresh), so a
+# later run replays against fresh data.
+_LOCKED_CACHE = {}
+
+
+def _locked_module(tour="atp"):
+    return twentytwo_col if _tour(tour) == "atp" else wta_twenty_col
+
+
+def locked_model_version(tour="atp"):
+    """MODEL_VERSION string of the locked arm for the tour, or None
+    if its module is missing."""
+    mod = _locked_module(tour)
+    return mod.MODEL_VERSION if mod is not None else None
+
+
+def _locked_db_key(tour="atp", data_dir=None):
+    tour = _tour(tour)
+    directory = Path(data_dir) if data_dir else DATA_DIR
+    path = directory / ("wta.db" if tour == "wta" else "tsa.db")
+    try:
+        stat = path.stat()
+        db_part = (str(path), stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        db_part = (str(path), None, None)
+    # Weekly ranking CSVs feed the locked models: their fingerprint
+    # joins the key so a rankings refresh invalidates the cache.
+    weekly_part = None
+    mod = _locked_module(tour)
+    if mod is not None:
+        try:
+            import glob as _glob
+            pattern = mod._default_weekly_glob(data_dir)
+            weekly_part = tuple(sorted(
+                (str(p), os.stat(p).st_mtime_ns, os.stat(p).st_size)
+                for p in _glob.glob(pattern)))
+        except Exception:  # noqa: BLE001 - fingerprint is best-effort
+            weekly_part = None
+    return (tour,) + db_part + (weekly_part,)
+
+
+def get_locked_state(tour="atp", data_dir=None):
+    """Locked-model state built from the local tour DB (full replay).
+
+    Cached per (DB file version, weekly CSV fingerprint) -- see
+    _LOCKED_CACHE. Raises FileNotFoundError if the DB is absent or
+    no weekly ranking CSV matches, ImportError if the arm's module
+    is missing.
+    """
+    mod = _locked_module(tour)
+    if mod is None:
+        raise ImportError(f"locked arm module not available (tour={tour})")
+    key = _locked_db_key(tour, data_dir)
+    state = _LOCKED_CACHE.get(key)
+    if state is not None:
+        return state
+    # Keep at most one cached state: a stale DB version must not
+    # linger once ingestion has replaced the file.
+    _LOCKED_CACHE.clear()
+    path = Path(key[1])
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        state = mod.build_state(conn, data_dir=data_dir)
+    finally:
+        conn.close()
+    _LOCKED_CACHE[key] = state
+    return state
+
+
+def get_locked_probability(conn, name_a, name_b, surface=None,
+                           match_date=None, best_of=3, tour="atp",
+                           data_dir=None, tournament=None):
+    """Locked-model probability that A beats B (ATP 22-col, WTA 20-col).
+
+    conn is an open connection to the tour DB (used for the player
+    lookup); the feature state is built from the tour DB file
+    (cached per file version + weekly CSV fingerprint -- the first
+    call in a process pays the ~5-10 s replay, later calls reuse
+    it). match_date is the match date (datetime.date or ISO string;
+    defaults to today UTC); best_of is 3 or 5 (snapshot.py infers 5
+    for Slams / Davis Cup from the tournament name, else 3).
+    tournament is the tournament name (feeds the ATP home country;
+    event_games_diff is 0.0 live -- no tourney_id -- see
+    twentytwo_col.py / wta_twenty_col.py).
+
+    Returns None if either name matches no player; an
+    {"ambiguous": True, ...} dict on a multi-match; an {"error": ...}
+    dict on a state failure; otherwise {"prob_a_locked",
+    "prob_b_locked", "model", "features", "data_as_of"} with
+    prob_b = 1 - prob_a.
+
+    Orientation (important): both locked models were fit and
+    locked-tested with A = the LOWER player id, and each has an
+    even-under-swap column (age_x_hold_diff / age_x_load7), so the
+    models are not symmetric. This function therefore always scores
+    in the lower-id orientation and maps the result back to the
+    named sides, so swapped names give complementary probabilities
+    and the number reproduces the locked-test definition.
+    """
+    tour = _tour(tour)
+    mod = _locked_module(tour)
+    if mod is None:
+        return {"error": "locked_arm_missing"}
+    if match_date is None:
+        match_date = datetime.now(timezone.utc).date()
+    elif isinstance(match_date, str):
+        match_date = date.fromisoformat(match_date[:10])
+    players = {}
+    for side, name in (("a", name_a), ("b", name_b)):
+        candidates = find_players(conn, name, tour)
+        if not candidates:
+            return None
+        if len(candidates) > 1:
+            return {
+                "ambiguous": True,
+                "side": side,
+                "candidates": [
+                    {"player_id": pid, "name": f"{first} {last}".strip()}
+                    for pid, first, last in candidates
+                ],
+            }
+        players[side] = candidates[0]
+    try:
+        state = get_locked_state(tour=tour, data_dir=data_dir)
+    except (FileNotFoundError, ImportError, ValueError) as exc:
+        return {"error": f"locked_state:{exc}"}
+    id_a, id_b = players["a"][0], players["b"][0]
+    try:
+        if tour == "atp":
+            if id_a < id_b:
+                p_canon, feats = state.probability_with_features(
+                    id_a, id_b, surface, match_date, best_of,
+                    tourney_name=tournament)
+                p_a = p_canon
+            else:
+                p_canon, feats = state.probability_with_features(
+                    id_b, id_a, surface, match_date, best_of,
+                    tourney_name=tournament)
+                p_a = 1.0 - p_canon
+        else:
+            if id_a < id_b:
+                p_canon, feats = state.probability_with_features(
+                    id_a, id_b, surface, match_date)
+                p_a = p_canon
+            else:
+                p_canon, feats = state.probability_with_features(
+                    id_b, id_a, surface, match_date)
+                p_a = 1.0 - p_canon
+    except (FileNotFoundError, ValueError) as exc:
+        return {"error": f"locked_state:{exc}"}
+    return {
+        "prob_a_locked": round(float(p_a), 4),
+        "prob_b_locked": round(float(1.0 - p_a), 4),
+        "model": mod.MODEL_VERSION,
         "features": {k: round(float(v), 4) for k, v in feats.items()},
         "data_as_of": data_as_of(conn, tour),
     }
