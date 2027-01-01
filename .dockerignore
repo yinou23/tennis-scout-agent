@@ -9,7 +9,17 @@ __pycache__/
 node_modules/
 .next/
 web/
-data/raw/
+# data/raw/ is excluded except tennis_wta: the locked 23/21-col
+# models need data/raw/tennis_wta/ (WTA rankings + qual CSVs) at
+# runtime, but the other raw files (player/tournament maps,
+# rankings_capture) are not shipped in the image. A bare
+# "data/raw/" would exclude the whole directory and break the
+# Dockerfile COPY of data/raw/tennis_wta (Cloud Build failure
+# Jan 1, 2027); excluding the children and re-including
+# tennis_wta is the form that works, because a negated child of
+# an excluded directory cannot be re-included.
+data/raw/*
+!data/raw/tennis_wta
 .DS_Store
 .env
 live/
