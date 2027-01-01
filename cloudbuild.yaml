@@ -10,19 +10,23 @@
 # (over GitHub's 100 MB file limit), so they are shipped as
 # GitHub Release assets under the same tag (data-v1) and
 # downloaded by the first build step below: asset "tsa.db" for
-# ATP, asset "wta.db" for WTA. The wta.db asset does not exist
-# yet: upload data/wta.db to the data-v1 release before the
-# first deploy that needs it, or the build step fails. To
-# refresh the data, upload a new asset to the data-v1 release
+# ATP, asset "wta.db" for WTA. The locked 23/21-col models also
+# need the weekly ranking CSVs and the tour-qual/Challenger CSVs
+# at runtime (get_locked_state replays them at startup); those
+# ship as one more asset, "tsa-locked-data.tar.gz" (ATP
+# rankings + qual CSVs, WTA rankings + qual CSVs, ~62 MB
+# gzipped), extracted by the first build step into data/.
+# To refresh the data, upload new assets to the data-v1 release
 # (or a new tag) and update the URLs.
 
 steps:
-  # Download the SQLite databases from the GitHub Release assets.
+  # Download the SQLite databases and the locked-model CSV bundle
+  # from the GitHub Release assets.
   - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
     entrypoint: 'bash'
     args:
       - '-c'
-      - 'mkdir -p data && curl -L -o data/tsa.db https://github.com/yinou23/tennis-scout-agent/releases/download/data-v1/tsa.db && curl -L -o data/wta.db https://github.com/yinou23/tennis-scout-agent/releases/download/data-v1/wta.db && ls -lh data/tsa.db data/wta.db'
+      - 'mkdir -p data && curl -L -o data/tsa.db https://github.com/yinou23/tennis-scout-agent/releases/download/data-v1/tsa.db && curl -L -o data/wta.db https://github.com/yinou23/tennis-scout-agent/releases/download/data-v1/wta.db && curl -L -o /tmp/tsa-locked-data.tar.gz https://github.com/yinou23/tennis-scout-agent/releases/download/data-v1/tsa-locked-data.tar.gz && tar -xzf /tmp/tsa-locked-data.tar.gz && ls -lh data/tsa.db data/wta.db && ls data/tennis_atp | head -3 && ls data/raw/tennis_wta | head -3'
   # Build the Docker image (Dockerfile at repo root).
   - name: 'gcr.io/cloud-builders/docker'
     args:

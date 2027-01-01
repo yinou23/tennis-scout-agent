@@ -125,9 +125,7 @@ const STRINGS = {
     matchesEmpty: "暂无即将开打的 ATP 巡回赛比赛",
     matchesUnavailable: "赛程暂时不可用",
     noQuote: "暂无报价",
-    probInfo: "这是用 Elo 算出来的校准概率，0.5 是五五开，绿色弧线是热门一方的占比。混合概率是校准前的数，放在右边数据一览里。",
-    mixedProb: "混合概率",
-    mixedProbInfo: "混合概率是校准前的概率，先把场地 Elo 和总 Elo 混合，再校准成最终概率。",
+    probInfo: "这是锁仓模型的概率（ATP 23列 / WTA 21列），0.5 是五五开，绿色弧线是热门一方的占比。",
     elo: "Elo",
     eloInfo: "Elo 是从历史比赛算出来的评分，分数越高，历史表现越强。",
     blendInfo: "场地混合是把该场地的 Elo 和总 Elo 混合起来算的，用的先验是 100，场地比赛越多，场地 Elo 的权重越大。",
@@ -194,9 +192,7 @@ const STRINGS = {
     matchesEmpty: "No upcoming ATP Tour matches",
     matchesUnavailable: "Schedule unavailable",
     noQuote: "No quote",
-    probInfo: "This is the calibrated probability from Elo. 0.5 is even, and the green arc is the favorite's share. The blended probability is the pre-calibration number, shown in the side list.",
-    mixedProb: "Blended probability",
-    mixedProbInfo: "Blended probability is the pre-calibration number: surface Elo and overall Elo are blended first, then calibrated into the final probability.",
+    probInfo: "This is the locked-model probability (ATP 23-col / WTA 21-col). 0.5 is even, and the green arc is the favorite's share.",
     elo: "Elo",
     eloInfo: "Elo is a rating computed from match history. A higher rating means stronger past results.",
     blendInfo: "Surface blend mixes the surface Elo with the overall Elo, with prior 100. More matches on that surface give the surface Elo more weight.",
@@ -895,7 +891,6 @@ export default function Home() {
   // Side list leading marks: the larger number in each row wins
   // the green mark. Computed from the raw summary values, never
   // from the formatted display text.
-  const leadBlended = summary ? leadSide(summary.prob_a_blended, summary.prob_b_blended) : null;
   const leadElo = summary ? leadSide(summary.player_a.overall_elo, summary.player_b.overall_elo) : null;
   const leadSurfaceElo = summary ? leadSide(summary.player_a.surface_elo, summary.player_b.surface_elo) : null;
   const leadRecord = summary ? leadSide(summary.player_a.surface_win_rate, summary.player_b.surface_win_rate) : null;
@@ -1093,13 +1088,6 @@ export default function Home() {
                 </tr>
               </thead>
               <tbody>
-                <tr>
-                  <td className={`num${leadBlended === "a" ? " lead" : ""}`}>{asPct(summary.prob_a_blended) ?? "-"}</td>
-                  <td>
-                    <Tip text={t.mixedProbInfo}>{t.mixedProb}</Tip>
-                  </td>
-                  <td className={`num${leadBlended === "b" ? " lead" : ""}`}>{asPct(summary.prob_b_blended) ?? "-"}</td>
-                </tr>
                 <tr>
                   <td className={`num${leadElo === "a" ? " lead" : ""}`}>{asInt(summary.player_a.overall_elo) ?? "-"}</td>
                   <td>

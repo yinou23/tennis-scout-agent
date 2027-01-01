@@ -24,7 +24,7 @@ Prompt rules, enforced by the verifier, not just by trust:
     tool numbers, years, and dates, except dates already in the
     template (data as of 2026-12-07 and retirement dates).
   - Do not number sections. Write section headings as words only.
-  - Keep the correction tags on the final probability line
+  - Keep the model tag on the final probability line
     exactly as in the template, in the same language as the report.
   - Retirement is reported only as a mid-match retirement event,
     never as an injury diagnosis.
@@ -42,20 +42,26 @@ Upgraded verifier, verify_llm_report:
      incompleteness, not for inventing numbers.
   2. It DOES require, in addition to no invented numbers and
      correct tags, that a small set of required numbers appears:
-     both calibrated probabilities, both blended probabilities,
-     both players overall Elo and blended Elo, and head-to-head
-     total and wins for both players. If any required number is
-     missing, the report is incomplete and is blocked, even if
-     no number was invented.
+     both locked probabilities, both players overall Elo and
+     blended Elo, and head-to-head total and wins for both
+     players. (Blended probabilities are required only when the
+     template carries them; the locked model has none, so they
+     are not required.) If any required number is missing, the
+     report is incomplete and is blocked, even if no number was
+     invented.
   In all cases, every number in the LLM text must be in the
   templated values or in the allowed parameter set, exactly as
   in Step 2. A percentage, a rounded probability, or a generic
   threshold number is an unexpected number and blocks delivery.
 
 What this file does NOT do:
-  It does not change the locked probability model. Surface blend
-  prior=100 and calibration a=0.8, b=0.0 are the only corrections
-  in the probability, exactly as locked in Week 2.
+  It does not change the locked probability model. The live
+  probability is the locked D4-combo model (ATP 23-col /
+  WTA 21-col, qual-merged + ChallElo), adopted Dec 31, 2026
+  and live since Jan 1, 2027. The frozen Elo-only model
+  (surface blend prior=100, calibration a=0.8) survives only
+  as the source of the Elo / surface descriptor details in
+  the templated report.
   It does not fall back to the template report when the LLM
   writer fails or the verifier fails. A fallback would hide
   which writer produced the report, and a failed LLM report
@@ -184,10 +190,10 @@ def build_writer_prompt(templated_text, question):
     zh = detect_language(question) == "zh"
     if zh:
         language_line = "用中文写，语言和问题一致。"
-        tag_line = "最终概率那一行必须保留模板里的修正标，一字不改。"
+        tag_line = "最终概率那一行必须保留模板里的模型标，一字不改。"
     else:
         language_line = "Write in English, the same language as the question."
-        tag_line = "Keep the correction tags on the final probability line exactly as in the template."
+        tag_line = "Keep the model tag on the final probability line exactly as in the template."
     return (
         "Rewrite the following tennis scouting report in natural prose, "
         "keeping the same sections and the same order. "
@@ -305,8 +311,10 @@ def verify_llm_report(llm_text, templated_report):
          the allowed parameters for the report's data-as-of
          date. Any other number is unexpected.
       2. Every required number appears in llm_text.
-      3. Calibration tag is present. Surface tag is present exactly
-         when templated_report["surface_applied"] is true.
+      3. Model tag is present. (Jan 1, 2027: the frozen
+         calibration tag is gone with the frozen live model;
+         the surface-blend tag is gone too, because the locked
+         model takes surface as a feature, not a blend.)
     Returns {"ok": bool, "unexpected_numbers": [...],
              "missing_required": [...], "tag_error": str or None}.
     """
@@ -332,12 +340,9 @@ def verify_llm_report(llm_text, templated_report):
     required = _required_values(templated_report)
     missing_required = [v for v in required if v not in llm_text]
     tag_error = None
-    calibration_in_text = ("Calibration" in llm_text) or ("校准" in llm_text)
-    surface_in_text = ("Surface blend" in llm_text) or ("场地修正" in llm_text)
-    if not calibration_in_text:
-        tag_error = "calibration tag missing"
-    elif bool(templated_report.get("surface_applied")) != surface_in_text:
-        tag_error = "surface tag does not match surface_applied"
+    model_in_text = ("Model" in llm_text) or ("模型" in llm_text)
+    if not model_in_text:
+        tag_error = "model tag missing"
     ok = not unexpected and not missing_required and tag_error is None
     return {
         "ok": ok,

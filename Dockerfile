@@ -29,8 +29,21 @@ COPY scripts/ /app/scripts/
 COPY data/tsa.db /app/data/tsa.db
 COPY data/wta.db /app/data/wta.db
 
+# Locked-model data: weekly ranking CSVs + tour-qual/Challenger
+# CSVs (shipped as the tsa-locked-data.tar.gz release asset,
+# extracted by the Cloud Build first step). The locked 23/21-col
+# models replay these at startup; without them the locked
+# probability call fails and /report returns an error.
+COPY data/tennis_atp /app/data/tennis_atp
+COPY data/raw/tennis_wta /app/data/raw/tennis_wta
+
 ENV SQLITE_PATH=/app/data/tsa.db
 ENV SQLITE_PATH_WTA=/app/data/wta.db
+ENV TSA_DATA_DIR=/app/data
+ENV TSA_WEEKLY_ATP_GLOB=/app/data/tennis_atp/atp_rankings_*.csv
+ENV TSA_QUAL_CHALL_ATP_GLOB=/app/data/tennis_atp/atp_matches_qual_chall_*.csv
+ENV TSA_WEEKLY_WTA_GLOB=/app/data/raw/tennis_wta/wta_rankings_*.csv
+ENV TSA_WTA_QUAL_GLOB=/app/data/raw/tennis_wta/wta_matches_qual_itf_*.csv
 ENV TSA_HOST=0.0.0.0
 ENV TSA_PORT=8000
 

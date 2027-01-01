@@ -1,1 +1,150 @@
-{"question": "Alexander Zverev vs Jannik Sinner Hard", "final_text": "Scouting report: Alexander Zverev vs Jannik Sinner (Hard)\nData as of 2026-12-07, not live.\n\nFinal probability\nThe calibrated final probability stands at Alexander Zverev 0.2230, Jannik Sinner 0.7770, utilizing the Surface blend: Hard, prior=100 and Calibration: a=0.8. The blended probability before calibration is Alexander Zverev 0.1736, Jannik Sinner 0.8264, identifying Jannik Sinner as the favorite.\n\nElo comparison\nAlexander Zverev holds an overall rating of 2027.8, with a Hard Elo of 1971.2 across 501 matches, a Hard blended rating of 1980.6, and 835 matches total. Jannik Sinner maintains an overall rating of 2300.0, with a Hard Elo of 2236.0 across 308 matches, a Hard blended rating of 2251.7, and 464 matches total.\n\nSurface record\nOn Hard courts, Alexander Zverev records 349 wins, 152 losses, 501 matches, and a win rate of 0.6966, alongside a career total of 835 matches, 592 wins, and 243 losses. Jannik Sinner records 251 wins, 57 losses, 308 matches, and a win rate of 0.8149 on Hard courts, alongside a career total of 464 matches, 370 wins, and 94 losses.\n\nRecent form\nRecent form, serving as a descriptor only and not a probability input, shows Alexander Zverev with a last 2 months win rate of 0.7000 from 7 wins in 10 matches, and a last 52 weeks win rate of 0.7865 from 70 wins in 89 matches. His games last 2 months reflect 0.5660 from 120 games won out of 212 total, while his games last 52 weeks reflect 0.5636 from 1405 games won out of 2493 total. His last mid-match retirement occurred on 2022-05-23, which was 1659 days before data as of, with 344 matches since, yielding retirements last 10 of 0, last 52 weeks of 0, and a total of 1. Jannik Sinner has no matches in the last 2 months, and a last 52 weeks win rate of 0.9362 from 44 wins in 47 matches. He has no complete games last 2 months, while his games last 52 weeks register 0.6162 from 700 games won out of 1136 total. His last mid-match retirement occurred on 2025-10-01, which was 432 days before data as of, with 62 matches since, yielding retirements last 10 of 0, last 52 weeks of 0, and a total of 7.\n\nHead-to-head\nThe head-to-head record, acting as a descriptor only and not a probability input, consists of 15 meetings, with Alexander Zverev taking 4 wins and Jannik Sinner taking 11 wins. Specifically on Hard surfaces, there are 10 meetings, featuring Alexander Zverev with 3 wins and Jannik Sinner with 7 wins.\n\nSources and tools\nSources and tools include player Elo, recent form, head-to-head, surface record, and match probability, all derived from database queries rather than model text. Form, games, retirement, and head-to-head function strictly as descriptors.", "planner_source": "router", "plan": {"tool": "match", "player_a": "Alexander Zverev", "player_b": "Jannik Sinner", "surface": "Hard"}, "verification": {"ok": true, "unexpected_numbers": [], "missing_required": [], "tag_error": null}, "llm_model": "gemini-3.5-flash-lite", "graph_used_langgraph": false, "text_source": "llm", "summary": {"player_a": "Alexander Zverev", "player_b": "Jannik Sinner", "surface": "Hard", "surface_applied": true, "favorite": "Jannik Sinner", "prob_a_calibrated": 0.223, "prob_b_calibrated": 0.777, "prob_a_blended": 0.1736, "prob_b_blended": 0.8264, "data_as_of": "2026-12-07", "a": {"name": "Alexander Zverev", "elo": {"overall": 2027.8, "surface_elo": 1971.2, "blended": 1980.6, "surface_matches": 501, "matches_played": 835}, "record": {"surface": {"wins": 349, "losses": 152, "total": 501, "win_pct": 0.6966}, "total_matches": 835, "total_wins": 592, "total_losses": 243}, "form": {"win10": 0.7, "win10_pct": 0.7, "win10_wins": 7, "win10_n": 10, "win2m": 0.7, "win2m_pct": 0.7, "win2m_wins": 7, "win2m_n": 10, "win52": 0.7865, "win52_pct": 0.7865, "win52_wins": 70, "win52_n": 89, "games10": 0.566, "games10_pct": 0.566, "games10_won": 120, "games10_total": 212, "games2m": 0.566, "games2m_pct": 0.566, "games2m_won": 120, "games2m_total": 212, "games52": 0.5636, "games52_pct": 0.5636, "games52_won": 1405, "games52_total": 2493, "last_retirement_date": "2022-05-23", "days_since_last_retirement": 1659, "matches_since_last_retirement": 344, "retirements_last10": 0, "retirements_last52": 0, "retirements_total": 1}}, "b": {"name": "Jannik Sinner", "elo": {"overall": 2300.0, "surface_elo": 2236.0, "blended": 2251.7, "surface_matches": 308, "matches_played": 464}, "record": {"surface": {"wins": 251, "losses": 57, "total": 308, "win_pct": 0.8149}, "total_matches": 464, "total_wins": 370, "total_losses": 94}, "form": {"win10": 0.9, "win10_pct": 0.9, "win10_wins": 9, "win10_n": 10, "win2m": null, "win2m_pct": null, "win2m_wins": 0, "win2m_n": 0, "win52": 0.9362, "win52_pct": 0.9362, "win52_wins": 44, "win52_n": 47, "games10": 0.5743, "games10_pct": 0.5743, "games10_won": 197, "games10_total": 343, "games2m": null, "games2m_pct": null, "games2m_won": 0, "games2m_total": 0, "games52": 0.6162, "games52_pct": 0.6162, "games52_won": 700, "games52_total": 1136, "last_retirement_date": "2025-10-01", "days_since_last_retirement": 432, "matches_since_last_retirement": 62, "retirements_last10": 0, "retirements_last52": 0, "retirements_total": 7}}, "h2h": {"total": 15, "wins_a": 4, "wins_b": 11, "surface": {"total": 10, "wins_a": 3, "wins_b": 7}}}, "kind": "match", "tour": "atp"}
+{
+  "question": "Alexander Zverev vs Jannik Sinner Hard",
+  "final_text": "Scouting report: Alexander Zverev vs Jannik Sinner (Hard)\nData as of 2026-12-07, not live.\nFinal probability: Alexander Zverev 0.3118, Jannik Sinner 0.6882 [Model: ATP 23-col D4]. Favorite is Jannik Sinner.\nElo comparison:\nAlexander Zverev: overall 2027.8, Hard Elo 1971.2 (501 matches), Hard blended 1980.6, 835 matches total.\nJannik Sinner: overall 2300.0, Hard Elo 2236.0 (308 matches), Hard blended 2251.7, 464 matches total.\nSurface record:\nAlexander Zverev Hard: 349 wins, 152 losses, 501 matches, win rate 0.6966; career 835 matches, 592 wins, 243 losses.\nJannik Sinner Hard: 251 wins, 57 losses, 308 matches, win rate 0.8149; career 464 matches, 370 wins, 94 losses.\nRecent form (descriptors only, not probability inputs):\nAlexander Zverev: last 2 months win rate 0.7000 (7 wins in 10 matches), last 52 weeks win rate 0.7865 (70 wins in 89 matches); games last 2 months 0.5660 (120 games won, 212 total), games last 52 weeks 0.5636 (1405 games won, 2493 total); last mid-match retirement 2022-05-23, 1659 days before data as of, 344 matches since; retirements last 10: 0, last 52 weeks: 0, total: 1.\nJannik Sinner: no matches in the last 2 months, last 52 weeks win rate 0.9362 (44 wins in 47 matches); no complete games last 2 months, games last 52 weeks 0.6162 (700 games won, 1136 total); last mid-match retirement 2025-10-01, 432 days before data as of, 62 matches since; retirements last 10: 0, last 52 weeks: 0, total: 7.\nHead-to-head (descriptor only, not a probability input):\n15 meetings, Alexander Zverev 4 wins, Jannik Sinner 11 wins; Hard 10 meetings, Alexander Zverev 3 wins, Jannik Sinner 7 wins.\nSources and tools: player Elo, recent form, head-to-head, surface record, match probability, all from database queries, not model text. Form, games, retirement, and head-to-head are descriptors only.",
+  "planner_source": "router",
+  "plan": {
+    "tool": "match",
+    "player_a": "Alexander Zverev",
+    "player_b": "Jannik Sinner",
+    "surface": "Hard"
+  },
+  "verification": {
+    "ok": true,
+    "unexpected_numbers": [],
+    "missing_required": [],
+    "tag_error": null
+  },
+  "llm_model": null,
+  "graph_used_langgraph": false,
+  "text_source": "template",
+  "summary": {
+    "player_a": "Alexander Zverev",
+    "player_b": "Jannik Sinner",
+    "surface": "Hard",
+    "surface_applied": true,
+    "favorite": "Jannik Sinner",
+    "prob_a_calibrated": 0.3118,
+    "prob_b_calibrated": 0.6882,
+    "prob_a_blended": null,
+    "prob_b_blended": null,
+    "data_as_of": "2026-12-07",
+    "a": {
+      "name": "Alexander Zverev",
+      "elo": {
+        "overall": 2027.8,
+        "surface_elo": 1971.2,
+        "blended": 1980.6,
+        "surface_matches": 501,
+        "matches_played": 835
+      },
+      "record": {
+        "surface": {
+          "wins": 349,
+          "losses": 152,
+          "total": 501,
+          "win_pct": 0.6966
+        },
+        "total_matches": 835,
+        "total_wins": 592,
+        "total_losses": 243
+      },
+      "form": {
+        "win10": 0.7,
+        "win10_pct": 0.7,
+        "win10_wins": 7,
+        "win10_n": 10,
+        "win2m": 0.7,
+        "win2m_pct": 0.7,
+        "win2m_wins": 7,
+        "win2m_n": 10,
+        "win52": 0.7865,
+        "win52_pct": 0.7865,
+        "win52_wins": 70,
+        "win52_n": 89,
+        "games10": 0.566,
+        "games10_pct": 0.566,
+        "games10_won": 120,
+        "games10_total": 212,
+        "games2m": 0.566,
+        "games2m_pct": 0.566,
+        "games2m_won": 120,
+        "games2m_total": 212,
+        "games52": 0.5636,
+        "games52_pct": 0.5636,
+        "games52_won": 1405,
+        "games52_total": 2493,
+        "last_retirement_date": "2022-05-23",
+        "days_since_last_retirement": 1659,
+        "matches_since_last_retirement": 344,
+        "retirements_last10": 0,
+        "retirements_last52": 0,
+        "retirements_total": 1
+      }
+    },
+    "b": {
+      "name": "Jannik Sinner",
+      "elo": {
+        "overall": 2300.0,
+        "surface_elo": 2236.0,
+        "blended": 2251.7,
+        "surface_matches": 308,
+        "matches_played": 464
+      },
+      "record": {
+        "surface": {
+          "wins": 251,
+          "losses": 57,
+          "total": 308,
+          "win_pct": 0.8149
+        },
+        "total_matches": 464,
+        "total_wins": 370,
+        "total_losses": 94
+      },
+      "form": {
+        "win10": 0.9,
+        "win10_pct": 0.9,
+        "win10_wins": 9,
+        "win10_n": 10,
+        "win2m": null,
+        "win2m_pct": null,
+        "win2m_wins": 0,
+        "win2m_n": 0,
+        "win52": 0.9362,
+        "win52_pct": 0.9362,
+        "win52_wins": 44,
+        "win52_n": 47,
+        "games10": 0.5743,
+        "games10_pct": 0.5743,
+        "games10_won": 197,
+        "games10_total": 343,
+        "games2m": null,
+        "games2m_pct": null,
+        "games2m_won": 0,
+        "games2m_total": 0,
+        "games52": 0.6162,
+        "games52_pct": 0.6162,
+        "games52_won": 700,
+        "games52_total": 1136,
+        "last_retirement_date": "2025-10-01",
+        "days_since_last_retirement": 432,
+        "matches_since_last_retirement": 62,
+        "retirements_last10": 0,
+        "retirements_last52": 0,
+        "retirements_total": 7
+      }
+    },
+    "h2h": {
+      "total": 15,
+      "wins_a": 4,
+      "wins_b": 11,
+      "surface": {
+        "total": 10,
+        "wins_a": 3,
+        "wins_b": 7
+      }
+    }
+  },
+  "kind": "match",
+  "tour": "atp"
+}

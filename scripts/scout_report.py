@@ -8,32 +8,23 @@ small allowed parameter set listed in verify_scout_report.
 
 Report sections, confirmed by the user 2026-10-29 00:10 EDT:
   Header: players, surface, data as of, not live
-  Final probability, with correction tags on that line
+  Final probability, with the model tag on that line
   Elo comparison: overall and surface blended, per player
   Surface record: requested surface win-loss, plus career total
   Recent form: win form, games form, retirement descriptor
   Head-to-head: total and wins, descriptor only, not a probability input
   Sources and tool trace: tool names only, no extra numbers
 
-Correction tags, confirmed 2026-10-29 00:10 EDT:
-  A tag is listed only if that correction actually entered this
-  match probability. Future corrections are added as extra tags on
-  the same final probability line, in the same place, without
-  changing the rest of the report shape.
-  Calibration tag: always present, because calibrated_prob always
-  runs, even when no surface is specified.
-  Surface tag: present only when a surface is specified and at
-  least one of the two players has at least one match on that
-  surface. If no surface is specified, or neither player has a
-  match on that surface, blended equals overall for both players
-  and no surface tag appears.
-  Surface correction applies to every surface, including Hard.
-  Hard is not exempt. Example, verified on the Mac: Sinner vs
-  Alcaraz Hard, overall difference 106.4 points gives 0.6485,
-  surface blended difference 122.9 points gives 0.6698, calibrated
-  gives 0.6378. Clay goes the other way, blended 0.5613, calibrated
-  0.5492. Same formula, different direction, because the surface
-  Elo values differ.
+Model tag (Jan 1, 2027: the live model is the locked D4 combo,
+ATP 23-col / WTA 21-col, qual-merged + ChallElo):
+  The final probability line carries one model tag naming the
+  locked model, e.g. [模型：ATP 23列 D4]. The frozen Elo-only
+  model (surface blend prior=100, calibration a=0.8) is no longer
+  the live probability; it is kept only as the source of the Elo
+  / surface descriptor details in this report, and its blended
+  and calibrated numbers are not printed. There is no blended
+  (pre-calibration) probability in the locked model, so the
+  report carries None for both blended fields.
 
 What this file does NOT do:
   It does not use an LLM, an API key, or live data.
@@ -42,10 +33,14 @@ What this file does NOT do:
   to the verifier allowed set, and the v1 verifier is kept exact on
   purpose. Last 5 meetings are available from Tool 3 and can be
   added later with their score numbers added to the allowed set.
-  It does not change the locked probability model. Surface blend
-  prior=100 and calibration a=0.8, b=0.0 are the only corrections
-  in the probability, exactly as locked in Week 2. Form, games,
-  retirement, and head-to-head are descriptors only.
+  It does not change the locked probability model. The live
+  probability is the locked D4-combo model (ATP 23-col /
+  WTA 21-col, qual-merged + ChallElo), adopted Dec 31, 2026
+  and live since Jan 1, 2027. The frozen Elo-only model
+  (surface blend prior=100, calibration a=0.8) survives only
+  as the source of the Elo / surface descriptor details in
+  this report. Form, games, retirement, and head-to-head are
+  descriptors only.
   Retirement is reported only as an observable mid-match
   retirement event, never as an injury diagnosis.
 
@@ -177,6 +172,32 @@ def _check_tool_result(result, side_name):
     return None
 
 
+def _get_locked_probability(conn, name_a, name_b, surface, tour):
+    """Locked-model probability via paper_trading.local_scorer.
+
+    Imported lazily (paper_trading is not a package, so its
+    directory is added to sys.path here) so a missing locked
+    module is reported as an error dict by the caller, not an
+    import crash at module load. Any unexpected exception from
+    the locked path is also returned as an error dict: the live
+    report must fail loudly, never silently fall back to the
+    frozen number.
+    """
+    try:
+        _pt_dir = str(Path(__file__).resolve().parent / "paper_trading")
+        if _pt_dir not in sys.path:
+            sys.path.insert(0, _pt_dir)
+        from local_scorer import get_locked_probability
+    except ImportError as exc:
+        return {"error": f"locked_arm_missing:{exc}"}
+    try:
+        return get_locked_probability(
+            conn, name_a, name_b, surface=surface, tour=tour
+        )
+    except Exception as exc:  # noqa: BLE001 - locked failure is a report error
+        return {"error": f"locked_state:{type(exc).__name__}:{exc}"}
+
+
 def build_scout_report(conn, player_a, player_b, surface=None, question=None, tour="atp"):
     """Build a templated scouting report from tool outputs only.
 
@@ -204,6 +225,29 @@ def build_scout_report(conn, player_a, player_b, surface=None, question=None, to
     if "player_a" not in prob or "player_b" not in prob:
         return {"error": "no_elo_row:match"}
 
+    # Locked model (D4 combo, ATP 23-col / WTA 21-col, adopted
+    # Dec 31, 2026; live since Jan 1, 2027): the headline
+    # probability. The frozen Elo-only prob above is kept only
+    # for the Elo / surface descriptor details (overall Elo,
+    # blended Elo, surface matches) that the locked result does
+    # not carry. The locked model is date-sensitive (rest and
+    # recency features decay with match_date); match_date
+    # defaults to today UTC inside get_locked_probability, so
+    # the live number moves slightly day to day in the
+    # off-season. A locked-state failure is a hard error here:
+    # silently falling back to the frozen number would repeat
+    # the Jan 1, 2027 confusion (live site showing frozen
+    # numbers while claiming the new model).
+    locked = _get_locked_probability(conn, player_a, player_b, surface, tour)
+    if locked is None:
+        return {"error": "player_not_found:locked"}
+    if isinstance(locked, dict) and locked.get("ambiguous"):
+        return {"error": "ambiguous:match", "candidates": locked.get("candidates")}
+    if isinstance(locked, dict) and "error" in locked:
+        return {"error": locked["error"]}
+    if "prob_a_locked" not in locked or "prob_b_locked" not in locked:
+        return {"error": "locked_state:bad_result"}
+
     elo_a = get_player_elo(conn, player_a, tour)
     elo_b = get_player_elo(conn, player_b, tour)
     form_a = get_player_form(conn, player_a, tour)
@@ -229,8 +273,11 @@ def build_scout_report(conn, player_a, player_b, surface=None, question=None, to
     name_a = prob["player_a"]["name"]
     name_b = prob["player_b"]["name"]
 
-    # Surface tag rule, confirmed 2026-10-29: present only when a
-    # surface is specified and at least one player has a match on it.
+    # Surface-applied rule, confirmed 2026-10-29: true only when
+    # a surface is specified and at least one player has a match
+    # on it. surface_applied is still recorded (frontend and
+    # verifier use it); the locked model takes surface as a
+    # feature, so there is no surface-blend tag any more.
     surface_applied = bool(
         surface is not None
         and (
@@ -240,18 +287,17 @@ def build_scout_report(conn, player_a, player_b, surface=None, question=None, to
     )
 
     surface_label = _surface_label(surface, zh)
-    if surface_applied:
-        if zh:
-            surface_tag = f"[场地修正：{surface_label}融合 prior=100]"
-        else:
-            surface_tag = f"[Surface blend: {surface}, prior=100]"
-    else:
-        surface_tag = None
+    # Model tag: the locked model identity (ATP 23-col /
+    # WTA 21-col, D4 combo). The column count is parsed from the
+    # locked model string ("23-col ..." / "21-col ..."); its
+    # digits are added to the verifier values below, like every
+    # other number in the text.
+    n_cols = str(locked["model"]).split("-")[0]
     if zh:
-        calibration_tag = "[校准：a=0.8]"
+        model_tag = f"[模型：{tour.upper()} {n_cols}列 D4]"
     else:
-        calibration_tag = "[Calibration: a=0.8]"
-    tags = [t for t in (surface_tag, calibration_tag) if t is not None]
+        model_tag = f"[Model: {tour.upper()} {n_cols}-col D4]"
+    tags = [model_tag]
 
     values = []
 
@@ -260,12 +306,19 @@ def build_scout_report(conn, player_a, player_b, surface=None, question=None, to
             values.append(str(text))
         return text
 
-    # Final probability values.
-    prob_a_cal = add_value(_fmt_prob(prob["prob_a_calibrated"]))
-    prob_b_cal = add_value(_fmt_prob(prob["prob_b_calibrated"]))
-    prob_a_blended = add_value(_fmt_prob(prob["prob_a_blended"]))
-    prob_b_blended = add_value(_fmt_prob(prob["prob_b_blended"]))
-    favorite = prob["favorite"]
+    # Final probability values: the locked model output. The
+    # locked model has no blended (pre-calibration) step, so
+    # there is no blended number: both blended fields are None
+    # in the report dict and the frontend shows "-" for them.
+    # The model tag's digits (column count, D4) are verifier
+    # values too, because they appear in the text.
+    prob_a_cal = add_value(_fmt_prob(locked["prob_a_locked"]))
+    prob_b_cal = add_value(_fmt_prob(locked["prob_b_locked"]))
+    add_value(n_cols)
+    add_value("4")
+    prob_a_blended = None
+    prob_b_blended = None
+    favorite = name_a if locked["prob_a_locked"] >= locked["prob_b_locked"] else name_b
 
     # Elo values, per player. Blended Elo is added to the verifier
     # values only when it is actually printed, which is when a
@@ -402,8 +455,7 @@ def build_scout_report(conn, player_a, player_b, surface=None, question=None, to
         lines.append(f"{name_a} 对 {name_b}（{surface_label}）球探报告")
         lines.append(f"数据截至 {data_as_of}，不是实时数据。")
         tag_text = " ".join(tags)
-        lines.append(f"最终概率（校准后）：{name_a} {prob_a_cal}，{name_b} {prob_b_cal} {tag_text}")
-        lines.append(f"融合概率（校准前）：{name_a} {prob_a_blended}，{name_b} {prob_b_blended}。热门是 {favorite}。")
+        lines.append(f"最终概率：{name_a} {prob_a_cal}，{name_b} {prob_b_cal} {tag_text}。热门是 {favorite}。")
         lines.append("Elo 对比：")
         for name, side in ((name_a, "a"), (name_b, "b")):
             e = elo_text[side]
@@ -461,8 +513,7 @@ def build_scout_report(conn, player_a, player_b, surface=None, question=None, to
         lines.append(f"Scouting report: {name_a} vs {name_b} ({surface_label})")
         lines.append(f"Data as of {data_as_of}, not live.")
         tag_text = " ".join(tags)
-        lines.append(f"Final probability (calibrated): {name_a} {prob_a_cal}, {name_b} {prob_b_cal} {tag_text}")
-        lines.append(f"Blended probability (before calibration): {name_a} {prob_a_blended}, {name_b} {prob_b_blended}. Favorite is {favorite}.")
+        lines.append(f"Final probability: {name_a} {prob_a_cal}, {name_b} {prob_b_cal} {tag_text}. Favorite is {favorite}.")
         lines.append("Elo comparison:")
         for name, side in ((name_a, "a"), (name_b, "b")):
             e = elo_text[side]
@@ -524,12 +575,14 @@ def build_scout_report(conn, player_a, player_b, surface=None, question=None, to
         "surface": surface,
         "surface_applied": surface_applied,
         "favorite": favorite,
-        "prob_a_calibrated": prob["prob_a_calibrated"],
-        "prob_b_calibrated": prob["prob_b_calibrated"],
-        "prob_a_blended": prob["prob_a_blended"],
-        "prob_b_blended": prob["prob_b_blended"],
+        "prob_a_calibrated": locked["prob_a_locked"],
+        "prob_b_calibrated": locked["prob_b_locked"],
+        "prob_a_blended": None,
+        "prob_b_blended": None,
+        "model": locked["model"],
         "tools": {
             "match": prob,
+            "locked": locked,
             "elo_a": elo_a,
             "elo_b": elo_b,
             "form_a": form_a,
@@ -550,9 +603,13 @@ def verify_scout_report(report):
       2. Every number in report["text"] is either in
          report["values"], or in ALLOWED_PARAMETERS, or part of the
          data-as-of date. Any other number is an invented number.
-      3. Tag accuracy: calibration tag must be present. Surface tag
-         must be present exactly when report["surface_applied"] is
-         true, and must be absent otherwise.
+      3. Tag accuracy: the locked-model tag must be present. (Jan 1,
+         2027: the frozen calibration tag is gone with the frozen
+         live model; the surface-blend tag is gone too, because the
+         locked model takes surface as a feature, not a blend.
+         Surface application is still recorded in
+         report["surface_applied"] and shown in the Elo and
+         surface-record sections.)
     Returns {"ok": bool, "missing_values": [...],
              "unexpected_numbers": [...], "tag_error": str or None}.
     This verifier is exact for a templated writer. A future LLM
@@ -584,15 +641,12 @@ def verify_scout_report(report):
             unexpected.append(num)
     tag_error = None
     tags = report.get("tags", [])
-    calibration_present = any("Calibration" in t or "校准" in t for t in tags)
+    model_present = any("Model" in t or "模型" in t for t in tags)
     # Check the text itself, not only the tags list, so a writer
     # that drops a tag from the text is caught too.
-    calibration_in_text = ("Calibration" in text) or ("校准" in text)
-    surface_in_text = ("Surface blend" in text) or ("场地修正" in text)
-    if not calibration_present or not calibration_in_text:
-        tag_error = "calibration tag missing"
-    elif bool(report.get("surface_applied")) != surface_in_text:
-        tag_error = "surface tag does not match surface_applied"
+    model_in_text = ("Model" in text) or ("模型" in text)
+    if not model_present or not model_in_text:
+        tag_error = "model tag missing"
     ok = not missing and not unexpected and tag_error is None
     return {
         "ok": ok,
