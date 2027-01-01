@@ -136,11 +136,11 @@ except ImportError:  # pragma: no cover - assistant VM has no fastapi, Mac does
 # start at 1.0 on the 2027-model deploy (2026-12-31). Each component
 # bumps independently from here; /health reports them all.
 VERSIONS = {
-    "project": "1.0 (2026-12-31)",
+    "project": "1.1 (2027-01-01)",
     "frontend": "1.0 (2026-12-31)",
-    "backend": "1.0 (2026-12-31)",
-    "model": "1.0 (2026-12-31)",
-    "database": "1.0 (2026-12-31)",
+    "backend": "1.1 (2027-01-01)",
+    "model": "1.1 (2027-01-01)",
+    "database": "1.1 (2027-01-01)",
     "pipeline": "1.0 (2026-12-31)",
     "news": "1.0 (2026-12-31)",
 }

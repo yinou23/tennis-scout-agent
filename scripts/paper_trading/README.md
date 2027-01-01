@@ -1,6 +1,6 @@
 # Paper-trading recorder (2027 season)
 
-Model version: 1.0 (2026-12-31). ATP 23-col (locked 22 + chall_elo_diff), WTA 21-col (locked 20 + chall_elo_diff), qual-merged Elo. Baselines: Sinner 2406.47, Alcaraz 2327.39, Sabalenka 2125.45, Swiatek 2109.31. Brier: ATP 0.214205, WTA supplementary 0.211313.
+Model version: 1.1 (2027-01-01). ATP 23-col (locked 22 + chall_elo_diff), WTA 21-col (locked 20 + chall_elo_diff), qual-merged Elo. Baselines: Sinner 2406.47, Alcaraz 2327.39, Sabalenka 2125.45, Swiatek 2109.31. Brier: ATP 0.214205, WTA supplementary 0.211313.
 
 Record everything raw; no betting rule lives here. Any rule
 (edge threshold, stake, platform) is a filter applied later,

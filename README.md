@@ -12,12 +12,18 @@ conversion, and no invented numbers.
 
 ## Versions
 
-Project 1.0 (2026-12-31). Frontend 1.0 (2026-12-31). Backend 1.0
-(2026-12-31). Model 1.0 (2026-12-31). Database 1.0 (2026-12-31).
+Project 1.1 (2027-01-01). Frontend 1.0 (2026-12-31). Backend 1.1
+(2027-01-01). Model 1.1 (2027-01-01). Database 1.1 (2027-01-01).
 Data pipeline 1.0 (2026-12-31). News 1.0 (2026-12-31). Each
 component bumps independently from here; the version lives in
 that component's natural place (footer, /health, model docs,
 Data section, pipeline and news script headers).
+
+Update history: 2027-01-01 — Project 1.1 (public release: locked
+23/21-col models live in /report), Model 1.1 (locked 23/21-col models
+live in /report, replacing frozen Elo-only), Backend 1.1 (wires
+the locked model into /report), Database 1.1 (wta.db refreshed
+to 161,047 rows).
 
 ## What it does
 
@@ -191,7 +197,7 @@ This applies to answers and to errors.
 
 ## Data and coverage
 
-Database version: 1.0 (2026-12-31). ATP 200,830 rows to 2026-12-07,
+Database version: 1.1 (2027-01-01). ATP 200,830 rows to 2026-12-07,
 WTA 161,047 rows to 2026-11-16.
 
 Source: Jeff Sackmann ATP data, imported main tour only, from

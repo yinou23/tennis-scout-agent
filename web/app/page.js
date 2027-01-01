@@ -1184,7 +1184,7 @@ export default function Home() {
       </section>
 
       <footer className="site-footer">
-        <span>v1.0</span>
+        <span>v1.1</span>
       </footer>
     </main>
   );
