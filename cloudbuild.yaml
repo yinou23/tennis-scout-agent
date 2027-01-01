@@ -18,6 +18,12 @@
 # gzipped), extracted by the first build step into data/.
 # To refresh the data, upload new assets to the data-v1 release
 # (or a new tag) and update the URLs.
+#
+# Memory is 2Gi, not 1Gi: a cold locked-state build peaks at
+# ~1.1 GB (measured Jan 1, 2027), which exceeds the 1Gi limit
+# and OOM-kills the container, so /report returns 503. The
+# first /report per tour still takes ~35 s (cold replay);
+# later same-tour calls are ~0.2 s (cached state).
 
 steps:
   # Download the SQLite databases and the locked-model CSV bundle
@@ -58,7 +64,7 @@ steps:
       - '--port'
       - '8000'
       - '--memory'
-      - '1Gi'
+      - '2Gi'
       - '--cpu'
       - '1'
       - '--min-instances'
