@@ -39,9 +39,14 @@ Case format, one JSON object per line in eval/cases.jsonl:
   The --tour flag sets the default tour for cases that do
   not name one.
   For match, expected may include favorite, prob_a_calibrated,
-  prob_b_calibrated, prob_a_blended, prob_b_blended,
-  h2h_total, h2h_wins_a, h2h_wins_b, h2h_surface, and
-  surface_applied. For other types, expected keys are the
+  prob_b_calibrated, h2h_total, h2h_wins_a, h2h_wins_b,
+  h2h_surface, and surface_applied. The locked model has no
+  blended probability, so match cases carry no prob_a_blended
+  or prob_b_blended. A match case may carry "match_date": the
+  locked model is date-sensitive (rest and recency decay with
+  the match date), so the pinned probabilities are only
+  meaningful at a fixed date; without it the report uses
+  today. For other types, expected keys are the
   tool output fields to check, in nested form, for example
   elo surfaces Hard blended_elo, form win_form last10_pct,
   surface by_surface Hard wins. Unknown and ambiguous cases
@@ -57,9 +62,8 @@ Check rules:
   0.00005 for a 4-decimal value, or 0.05 for a 1-decimal Elo,
   is a failure, not a rounding note. Dates are compared as
   strings, exactly. For match cases, verification ok must be
-  True, the calibration tag must be present, and the surface
-  tag must be present exactly when surface_applied is True,
-  otherwise the case fails even if every number matches.
+  True, the locked-model tag must be present, otherwise the
+  case fails even if every number matches.
   A single failed check fails the whole case, and every
   failed check is written to the failure log, not just the
   first one, so one run shows all breakages.
@@ -156,7 +160,10 @@ def _check_match(conn, case, failures, tour="atp"):
     if plan is None or plan.get("tool") != "match":
         failures.append({"check": "plan", "expected": "match plan", "actual": plan})
         return None
-    report = build_scout_report(conn, plan["player_a"], plan["player_b"], plan.get("surface"), question, tour)
+    report = build_scout_report(
+        conn, plan["player_a"], plan["player_b"], plan.get("surface"), question, tour,
+        match_date=case.get("match_date"),
+    )
     if not isinstance(report, dict) or "error" in report:
         failures.append({"check": "report", "expected": "no error", "actual": report})
         return report
@@ -164,9 +171,12 @@ def _check_match(conn, case, failures, tour="atp"):
     if not verification.get("ok"):
         failures.append({"check": "verification.ok", "expected": True, "actual": verification})
     expected = case.get("expected", {})
-    # Map friendly expected keys to report fields.
+    # Map friendly expected keys to report fields. favorite is
+    # the report's top-level favorite (locked model); tools.match
+    # is the frozen Elo-only result kept for descriptor fields,
+    # and its favorite is the frozen one, not the live one.
     actual_map = {
-        "favorite": report.get("tools", {}).get("match", {}).get("favorite"),
+        "favorite": report.get("favorite"),
         "prob_a_calibrated": report.get("prob_a_calibrated"),
         "prob_b_calibrated": report.get("prob_b_calibrated"),
         "prob_a_blended": report.get("prob_a_blended"),

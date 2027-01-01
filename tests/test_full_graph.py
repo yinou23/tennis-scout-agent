@@ -35,26 +35,25 @@ from full_graph import plan_with_llm_graph, run_full_graph
 def _fake_templated_report():
     return {
         "text": (
-            "Final probability (calibrated): Jannik Sinner 0.5819, Carlos Alcaraz 0.4181 "
-            "[Surface blend: Hard, prior=100] [Calibration: a=0.8]\n"
-            "Blended probability: Jannik Sinner 0.6018, Carlos Alcaraz 0.3982. "
+            "Final probability: Jannik Sinner 0.4642, Carlos Alcaraz 0.5358 "
+            "[Model: ATP 23-col D4]\n"
             "Elo: Jannik Sinner overall 2300.0, Hard blended 2251.7; "
             "Carlos Alcaraz overall 2221.3, Hard blended 2179.9. "
             "Head-to-head: 17 meetings, Jannik Sinner 7 wins, Carlos Alcaraz 10 wins. "
             "Data as of 2026-12-07, not live."
         ),
         "values": [
-            "0.5819", "0.4181", "0.6018", "0.3982",
+            "0.4642", "0.5358", "23", "4",
             "2300.0", "2251.7", "2221.3", "2179.9",
             "17", "7", "10",
         ],
-        "tags": ["[Surface blend: Hard, prior=100]", "[Calibration: a=0.8]"],
+        "tags": ["[Model: ATP 23-col D4]"],
         "surface": "Hard",
         "surface_applied": True,
-        "prob_a_calibrated": 0.5819,
-        "prob_b_calibrated": 0.4181,
-        "prob_a_blended": 0.6018,
-        "prob_b_blended": 0.3982,
+        "prob_a_calibrated": 0.4642,
+        "prob_b_calibrated": 0.5358,
+        "prob_a_blended": None,
+        "prob_b_blended": None,
         "tools": {
             "match": {
                 "player_a": {"overall_elo": 2300.0, "blended_elo": 2251.7},
@@ -67,14 +66,38 @@ def _fake_templated_report():
 
 def _correct_llm_text():
     return (
-        "Jannik Sinner is the favorite on Hard. "
-        "Final probability (calibrated): Jannik Sinner 0.5819, Carlos Alcaraz 0.4181 "
-        "[Surface blend: Hard, prior=100] [Calibration: a=0.8] "
-        "Blended probability was Jannik Sinner 0.6018, Carlos Alcaraz 0.3982. "
+        "Carlos Alcaraz is the favorite on Hard. "
+        "Final probability: Jannik Sinner 0.4642, Carlos Alcaraz 0.5358 "
+        "[Model: ATP 23-col D4] "
         "Elo: Jannik Sinner overall 2300.0, Hard blended 2251.7; "
         "Carlos Alcaraz overall 2221.3, Hard blended 2179.9. "
         "Head-to-head: 17 meetings, Jannik Sinner 7 wins, Carlos Alcaraz 10 wins. "
         "Data as of 2026-12-07, not live."
+    )
+
+
+def _llm_text_from_report(report):
+    """Build a correct LLM-style rewrite from a real report dict.
+
+    The fake writer in the end-to-end test uses the report's own
+    numbers, so the date-sensitive locked probability never needs
+    hardcoding here.
+    """
+    match = report["tools"]["match"]
+    h2h = report["tools"]["h2h"]
+    tag = report["tags"][0]
+    fav = report["favorite"]
+    return (
+        f"{fav} is the favorite on Hard. "
+        f"Final probability: Jannik Sinner {report['prob_a_calibrated']:.4f}, "
+        f"Carlos Alcaraz {report['prob_b_calibrated']:.4f} {tag} "
+        f"Elo: Jannik Sinner overall {match['player_a']['overall_elo']:.1f}, "
+        f"Hard blended {match['player_a']['blended_elo']:.1f}; "
+        f"Carlos Alcaraz overall {match['player_b']['overall_elo']:.1f}, "
+        f"Hard blended {match['player_b']['blended_elo']:.1f}. "
+        f"Head-to-head: {h2h['total']} meetings, Jannik Sinner {h2h['wins_a']} wins, "
+        f"Carlos Alcaraz {h2h['wins_b']} wins. "
+        f"Data as of {report['data_as_of']}, not live."
     )
 
 
@@ -152,7 +175,7 @@ def test_full_graph_llm_planner_happy_path_sequential():
     assert final.get("error") is None, final
     assert final["planner_source"] == "llm"
     assert final["verification"]["ok"] is True
-    assert "0.5819" in final["final_text"]
+    assert "0.4642" in final["final_text"]
 
 
 def test_full_graph_rule_fallback_planner_still_delivers_labelled():
@@ -208,16 +231,7 @@ def test_full_graph_hard_end_to_end_with_fake_planner_and_writer():
             "Jannik Sinner vs Carlos Alcaraz Hard",
             planner_with_source=lambda q: (_match_plan(), "llm"),
             llm_writer_func=lambda report, question: {
-                "text": (
-                    "Jannik Sinner is the favorite on Hard. "
-                    "Final probability (calibrated): Jannik Sinner 0.5819, Carlos Alcaraz 0.4181 "
-                    "[Surface blend: Hard, prior=100] [Calibration: a=0.8] "
-                    "Blended probability was Jannik Sinner 0.6018, Carlos Alcaraz 0.3982. "
-                    "Elo: Jannik Sinner overall 2300.0, Hard blended 2251.7; "
-                    "Carlos Alcaraz overall 2221.3, Hard blended 2179.9. "
-                    "Head-to-head: 17 meetings, Jannik Sinner 7 wins, Carlos Alcaraz 10 wins. "
-                    "Data as of 2026-12-07, not live."
-                ),
+                "text": _llm_text_from_report(report),
                 "model": "fake",
                 "source": "llm",
             },
@@ -225,5 +239,5 @@ def test_full_graph_hard_end_to_end_with_fake_planner_and_writer():
     assert final.get("error") is None, final
     assert final["planner_source"] == "llm"
     assert final["verification"]["ok"] is True, final["verification"]
-    assert "0.5819" in final["final_text"]
+    assert f"{final['report']['prob_a_calibrated']:.4f}" in final["final_text"]
     assert final["_used_langgraph"] is True, "expected real LangGraph on Mac, got fallback"

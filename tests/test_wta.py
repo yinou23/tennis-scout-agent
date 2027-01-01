@@ -16,11 +16,16 @@ everywhere and never touch Polymarket or Kalshi.
 Known numbers (WTA database, data as of 2026-11-16, verified
 from the tool output Dec 27, 2026, cross-checked by hand):
   Swiatek Elo 1996.3 (471 matches), Sabalenka Elo 2012.2 (584).
-  Swiatek vs Sabalenka on Hard: blended 0.4271/0.5729,
-  calibrated 0.4415/0.5585, favorite Sabalenka. Hand check:
-  blended Elo 1974.8 vs 2025.9, diff -51.1, 10^(51.1/400)
-  gives 0.4270; calibration 0.8 * logit gives 0.4415.
-  Overall: blended 0.4772/0.5228, calibrated 0.4817/0.5183.
+  The frozen Elo-only model gives Swiatek vs Sabalenka on Hard:
+  blended 0.4271/0.5729, calibrated 0.4415/0.5585, favorite
+  Sabalenka. Hand check: blended Elo 1974.8 vs 2025.9,
+  diff -51.1, 10^(51.1/400) gives 0.4270; calibration 0.8 *
+  logit gives 0.4415. Overall: blended 0.4772/0.5228,
+  calibrated 0.4817/0.5183. Those frozen numbers are now only
+  asserted for the frozen tool itself (test_wta_match_probability_*).
+  The live report uses the locked WTA 21-col model: at
+  match_date 2026-12-31, Swiatek vs Sabalenka on Hard is
+  0.5308/0.4692, favorite Swiatek; overall 0.5578/0.4422.
   Head-to-head 13 meetings, Swiatek 8, Sabalenka 5; Hard 3-3.
 """
 
@@ -152,12 +157,14 @@ def test_wta_scout_report_verifies():
         report = build_scout_report(
             conn, "Iga Swiatek", "Aryna Sabalenka", "Hard",
             "Iga Swiatek vs Aryna Sabalenka Hard", tour="wta",
+            match_date="2026-12-31",
         )
     assert "error" not in report
     assert report["data_as_of"] == "2026-11-16"
-    assert report["favorite"] == "Aryna Sabalenka"
-    assert report["prob_a_calibrated"] == 0.4415
-    assert report["prob_b_calibrated"] == 0.5585
+    assert report["favorite"] == "Iga Swiatek"
+    assert report["prob_a_calibrated"] == 0.5308
+    assert report["prob_b_calibrated"] == 0.4692
+    assert report["prob_a_blended"] is None
     assert "2026-11-16" in report["text"]
     assert verify_scout_report(report)["ok"] is True
 
@@ -177,6 +184,22 @@ def test_atp_scout_report_still_verifies():
 
 # --- api.py (/report, /market, /matches) -------------------------
 
+def _locked_prob(conn, name_a, name_b, surface, tour):
+    """Locked-model probability for today, computed directly.
+
+    The live /report path uses today's date, so the endpoint
+    tests compare against an independent locked-model call for
+    the same date instead of pinning a drifting number.
+    """
+    sys.path.insert(
+        0, str(Path(__file__).resolve().parents[1] / "scripts" / "paper_trading")
+    )
+    from local_scorer import get_locked_probability
+
+    result = get_locked_probability(conn, name_a, name_b, surface=surface, tour=tour)
+    return result["prob_a_locked"], result["prob_b_locked"]
+
+
 @pytest.mark.skipif(not _TESTCLIENT_AVAILABLE, reason="fastapi/httpx not installed, TestClient tests skipped")
 @_NEEDS_WTA_DB
 def test_report_endpoint_tour_wta():
@@ -195,10 +218,13 @@ def test_report_endpoint_tour_wta():
     assert data["tour"] == "wta"
     assert data["verification"]["ok"] is True
     summary = data["summary"]
-    assert summary["favorite"] == "Aryna Sabalenka"
-    assert summary["prob_a_calibrated"] == 0.4415
-    assert summary["prob_b_calibrated"] == 0.5585
+    assert summary["prob_a_blended"] is None
     assert summary["data_as_of"] == "2026-11-16"
+    with get_connection("wta") as conn:
+        prob_a, prob_b = _locked_prob(conn, "Iga Swiatek", "Aryna Sabalenka", "Hard", "wta")
+    assert summary["prob_a_calibrated"] == prob_a
+    assert summary["prob_b_calibrated"] == prob_b
+    assert summary["favorite"] == ("Iga Swiatek" if prob_a >= prob_b else "Aryna Sabalenka")
 
 
 @pytest.mark.skipif(not _TESTCLIENT_AVAILABLE, reason="fastapi/httpx not installed, TestClient tests skipped")
@@ -218,7 +244,12 @@ def test_report_endpoint_tour_defaults_to_atp_and_bogus_is_atp():
     res = client.post("/report", json={**body, "tour": "bogus"})
     assert res.status_code == 200
     assert res.json()["tour"] == "atp"
-    assert res.json()["summary"]["prob_a_calibrated"] == 0.5819
+    summary = res.json()["summary"]
+    assert summary["prob_a_blended"] is None
+    with get_connection("atp") as conn:
+        prob_a, prob_b = _locked_prob(conn, "Jannik Sinner", "Carlos Alcaraz", "Hard", "atp")
+    assert summary["prob_a_calibrated"] == prob_a
+    assert summary["prob_b_calibrated"] == prob_b
 
 
 @pytest.mark.skipif(not _TESTCLIENT_AVAILABLE, reason="fastapi/httpx not installed, TestClient tests skipped")

@@ -172,7 +172,7 @@ def _check_tool_result(result, side_name):
     return None
 
 
-def _get_locked_probability(conn, name_a, name_b, surface, tour):
+def _get_locked_probability(conn, name_a, name_b, surface, tour, match_date=None):
     """Locked-model probability via paper_trading.local_scorer.
 
     Imported lazily (paper_trading is not a package, so its
@@ -182,6 +182,10 @@ def _get_locked_probability(conn, name_a, name_b, surface, tour):
     the locked path is also returned as an error dict: the live
     report must fail loudly, never silently fall back to the
     frozen number.
+
+    match_date is the match date (defaults to today UTC inside
+    the locked scorer); the eval passes a fixed date so the
+    pinned locked probabilities do not drift day to day.
     """
     try:
         _pt_dir = str(Path(__file__).resolve().parent / "paper_trading")
@@ -192,13 +196,14 @@ def _get_locked_probability(conn, name_a, name_b, surface, tour):
         return {"error": f"locked_arm_missing:{exc}"}
     try:
         return get_locked_probability(
-            conn, name_a, name_b, surface=surface, tour=tour
+            conn, name_a, name_b, surface=surface, tour=tour,
+            match_date=match_date,
         )
     except Exception as exc:  # noqa: BLE001 - locked failure is a report error
         return {"error": f"locked_state:{type(exc).__name__}:{exc}"}
 
 
-def build_scout_report(conn, player_a, player_b, surface=None, question=None, tour="atp"):
+def build_scout_report(conn, player_a, player_b, surface=None, question=None, tour="atp", match_date=None):
     """Build a templated scouting report from tool outputs only.
 
     Returns a dict with "text", "values", "tags", "surface_applied",
@@ -209,6 +214,9 @@ def build_scout_report(conn, player_a, player_b, surface=None, question=None, to
 
     tour selects the database's tour: "atp" (default) or "wta".
     The report's data-as-of date follows the tour.
+    match_date is the match date for the locked model (defaults
+    to today UTC); the eval passes a fixed date so the pinned
+    locked probabilities do not drift day to day.
     """
     from db import normalize_tour
 
@@ -238,7 +246,7 @@ def build_scout_report(conn, player_a, player_b, surface=None, question=None, to
     # silently falling back to the frozen number would repeat
     # the Jan 1, 2027 confusion (live site showing frozen
     # numbers while claiming the new model).
-    locked = _get_locked_probability(conn, player_a, player_b, surface, tour)
+    locked = _get_locked_probability(conn, player_a, player_b, surface, tour, match_date=match_date)
     if locked is None:
         return {"error": "player_not_found:locked"}
     if isinstance(locked, dict) and locked.get("ambiguous"):

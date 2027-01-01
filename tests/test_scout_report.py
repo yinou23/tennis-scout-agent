@@ -8,10 +8,11 @@ small hand-built reports, so they check the verifier logic itself,
 not the database.
 The database end-to-end test runs only when the SQLite database file exists,
 otherwise it is skipped. On the Mac, with .env loaded, it asks for
-Sinner vs Alcaraz Hard and checks the known Week 3 numbers:
-favorite Jannik Sinner, calibrated 0.5819, blended 0.6018, surface
-tag present, calibration tag present, verifier ok. If that check
-fails, the report builder must not be trusted yet.
+Sinner vs Alcaraz Hard and checks the known locked-model numbers
+(match_date 2026-12-31, pinned so the date-sensitive locked model
+does not drift): favorite Carlos Alcaraz, locked 0.4642, model
+tag present, verifier ok. If that check fails, the report
+builder must not be trusted yet.
 """
 
 import sys
@@ -40,16 +41,17 @@ def test_detect_language_chinese():
 def _base_report():
     # A minimal report that follows the template rules: every number
     # is either in values or in ALLOWED_PARAMETERS, tags are correct.
+    # The model tag's digits (23, 4) are verifier values, like the
+    # real builder adds them.
     text = (
-        "Final probability (calibrated): Jannik Sinner 0.5847, "
-        "Carlos Alcaraz 0.3622 [Surface blend: Hard, prior=100] "
-        "[Calibration: a=0.8]\n"
+        "Final probability: Jannik Sinner 0.4642, "
+        "Carlos Alcaraz 0.5358 [Model: ATP 23-col D4]\n"
         "Data as of 2026-12-07, not live."
     )
     return {
         "text": text,
-        "values": ["0.5847", "0.3622"],
-        "tags": ["[Surface blend: Hard, prior=100]", "[Calibration: a=0.8]"],
+        "values": ["0.4642", "0.5358", "23", "4"],
+        "tags": ["[Model: ATP 23-col D4]"],
         "surface_applied": True,
     }
 
@@ -72,47 +74,48 @@ def test_verifier_catches_invented_number():
 
 def test_verifier_catches_missing_value():
     report = _base_report()
-    report["values"] = ["0.5847", "0.3622", "0.1234"]
+    report["values"] = ["0.4642", "0.5358", "23", "4", "0.1234"]
     check = verify_scout_report(report)
     assert check["ok"] is False
     assert "0.1234" in check["missing_values"]
 
 
-def test_verifier_catches_missing_calibration_tag():
+def test_verifier_catches_missing_model_tag():
     report = _base_report()
-    report["text"] = report["text"].replace("[Calibration: a=0.8]", "")
-    report["tags"] = ["[Surface blend: Hard, prior=100]"]
+    report["text"] = report["text"].replace("[Model: ATP 23-col D4]", "")
+    report["tags"] = []
     check = verify_scout_report(report)
     assert check["ok"] is False
-    assert check["tag_error"] == "calibration tag missing"
+    assert check["tag_error"] == "model tag missing"
 
 
-def test_verifier_catches_surface_tag_mismatch_applied_but_absent():
-    report = _base_report()
-    report["text"] = report["text"].replace("[Surface blend: Hard, prior=100] ", "")
-    report["tags"] = ["[Calibration: a=0.8]"]
-    check = verify_scout_report(report)
-    assert check["ok"] is False
-    assert check["tag_error"] == "surface tag does not match surface_applied"
-
-
-def test_verifier_catches_surface_tag_mismatch_not_applied_but_present():
-    report = _base_report()
-    report["surface_applied"] = False
-    check = verify_scout_report(report)
-    assert check["ok"] is False
-    assert check["tag_error"] == "surface tag does not match surface_applied"
-
-
-def test_verifier_passes_overall_only_report_without_surface_tag():
+def test_verifier_requires_model_tag_even_without_surface():
+    # The model tag is required whether or not a surface was
+    # applied; there is no surface tag any more.
     report = {
         "text": (
-            "Final probability (calibrated): Jannik Sinner 0.6201, "
-            "Carlos Alcaraz 0.3799 [Calibration: a=0.8]\n"
+            "Final probability: Jannik Sinner 0.4538, "
+            "Carlos Alcaraz 0.5462\n"
             "Data as of 2026-12-07, not live."
         ),
-        "values": ["0.6201", "0.3799"],
-        "tags": ["[Calibration: a=0.8]"],
+        "values": ["0.4538", "0.5462", "23", "4"],
+        "tags": [],
+        "surface_applied": False,
+    }
+    check = verify_scout_report(report)
+    assert check["ok"] is False
+    assert check["tag_error"] == "model tag missing"
+
+
+def test_verifier_passes_overall_only_report_with_model_tag():
+    report = {
+        "text": (
+            "Final probability: Jannik Sinner 0.4538, "
+            "Carlos Alcaraz 0.5462 [Model: ATP 23-col D4]\n"
+            "Data as of 2026-12-07, not live."
+        ),
+        "values": ["0.4538", "0.5462", "23", "4"],
+        "tags": ["[Model: ATP 23-col D4]"],
         "surface_applied": False,
     }
     check = verify_scout_report(report)
@@ -125,16 +128,18 @@ def test_sinner_alcaraz_hard_report_end_to_end():
     from scout_report import build_scout_report
 
     with get_connection() as conn:
-        report = build_scout_report(conn, "Jannik Sinner", "Carlos Alcaraz", "Hard")
+        report = build_scout_report(
+            conn, "Jannik Sinner", "Carlos Alcaraz", "Hard",
+            match_date="2026-12-31",
+        )
     assert "error" not in report
-    assert report["favorite"] == "Jannik Sinner"
-    assert report["prob_a_calibrated"] == 0.5819
-    assert report["prob_a_blended"] == 0.6018
+    assert report["favorite"] == "Carlos Alcaraz"
+    assert report["prob_a_calibrated"] == 0.4642
+    assert report["prob_a_blended"] is None
+    assert report["prob_b_blended"] is None
     assert report["surface_applied"] is True
-    assert any("Surface blend" in t for t in report["tags"])
-    assert any("Calibration" in t for t in report["tags"])
-    assert "0.5819" in report["text"]
-    assert "0.6018" in report["text"]
+    assert any("Model" in t for t in report["tags"])
+    assert "0.4642" in report["text"]
     assert "2300.0" in report["text"]
     assert "2251.7" in report["text"]
     assert "2221.3" in report["text"]
@@ -151,11 +156,17 @@ def test_sinner_alcaraz_overall_only_report_has_no_surface_tag():
     from scout_report import build_scout_report, verify_scout_report
 
     with get_connection() as conn:
-        report = build_scout_report(conn, "Jannik Sinner", "Carlos Alcaraz", None)
+        report = build_scout_report(
+            conn, "Jannik Sinner", "Carlos Alcaraz", None,
+            match_date="2026-12-31",
+        )
     assert "error" not in report
+    assert report["favorite"] == "Carlos Alcaraz"
+    assert report["prob_a_calibrated"] == 0.4538
+    assert report["prob_a_blended"] is None
     assert report["surface_applied"] is False
-    assert "Surface blend" not in report["text"]
-    assert "Calibration" in report["text"]
+    assert "Model" in report["text"]
+    assert "0.4538" in report["text"]
     check = verify_scout_report(report)
     assert check["ok"] is True, check
 
@@ -172,11 +183,12 @@ def test_sinner_alcaraz_hard_chinese_report():
             "Carlos Alcaraz",
             "Hard",
             "Jannik Sinner 对 Carlos Alcaraz 硬地谁是热门",
+            match_date="2026-12-31",
         )
     assert "error" not in report
-    assert "场地修正" in report["text"]
-    assert "校准" in report["text"]
-    assert "0.5819" in report["text"]
+    assert "模型" in report["text"]
+    assert "最终概率" in report["text"]
+    assert "0.4642" in report["text"]
     check = verify_scout_report(report)
     assert check["ok"] is True, check
 

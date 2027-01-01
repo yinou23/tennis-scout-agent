@@ -47,10 +47,9 @@ def _success_state():
     return {
         "question": "Jannik Sinner vs Carlos Alcaraz Hard",
         "final_text": (
-            "Jannik Sinner is the favorite on Hard. "
-            "Final probability (calibrated): Jannik Sinner 0.6378, Carlos Alcaraz 0.3622 "
-            "[Surface blend: Hard, prior=100] [Calibration: a=0.8] "
-            "Blended probability was Jannik Sinner 0.6698, Carlos Alcaraz 0.3302."
+            "Carlos Alcaraz is the favorite on Hard. "
+            "Final probability: Jannik Sinner 0.4642, Carlos Alcaraz 0.5358 "
+            "[Model: ATP 23-col D4]"
         ),
         "planner_source": "llm",
         "plan": {"tool": "match", "player_a": "Jannik Sinner", "player_b": "Carlos Alcaraz", "surface": "Hard"},
@@ -64,7 +63,7 @@ def _success_state():
 def test_response_success_returns_200_with_report():
     status, payload = build_report_response(_success_state())
     assert status == 200
-    assert "0.6378" in payload["final_text"]
+    assert "0.4642" in payload["final_text"]
     assert payload["planner_source"] == "llm"
     assert payload["verification"]["ok"] is True
 
@@ -127,7 +126,7 @@ def test_report_endpoint_success_with_fake_runner():
     )
     assert response.status_code == 200, response.text
     payload = response.json()
-    assert "0.6378" in payload["final_text"]
+    assert "0.4642" in payload["final_text"]
     assert payload["planner_source"] == "llm"
     assert payload["verification"]["ok"] is True
 
@@ -195,20 +194,18 @@ def test_report_open_returns_answer():
 # and must pass. The graph runner must never run on the fast path.
 
 _FAKE_TEMPLATE_TEXT = (
-    "Jannik Sinner is the favorite on Hard. "
-    "Final probability (calibrated): Jannik Sinner 0.6378, Carlos Alcaraz 0.3622 "
-    "[Surface blend: Hard, prior=100] [Calibration: a=0.8] "
-    "Blended probability was Jannik Sinner 0.6698, Carlos Alcaraz 0.3302. "
+    "Carlos Alcaraz is the favorite on Hard. "
+    "Final probability: Jannik Sinner 0.4642, Carlos Alcaraz 0.5358 "
+    "[Model: ATP 23-col D4] "
     "Overall Elo: Jannik Sinner 2500.0, Carlos Alcaraz 2400.0. "
     "Blended Elo: Jannik Sinner 2510.0, Carlos Alcaraz 2390.0. "
     "Head to head: 3 matches, Jannik Sinner 2, Carlos Alcaraz 1."
 )
 
 _FAKE_LLM_TEXT = (
-    "In natural prose, Jannik Sinner is the favorite on Hard. "
-    "Final probability (calibrated): Jannik Sinner 0.6378, Carlos Alcaraz 0.3622 "
-    "[Surface blend: Hard, prior=100] [Calibration: a=0.8] "
-    "Blended probability was Jannik Sinner 0.6698, Carlos Alcaraz 0.3302. "
+    "In natural prose, Carlos Alcaraz is the favorite on Hard. "
+    "Final probability: Jannik Sinner 0.4642, Carlos Alcaraz 0.5358 "
+    "[Model: ATP 23-col D4] "
     "Overall Elo: Jannik Sinner 2500.0, Carlos Alcaraz 2400.0. "
     "Blended Elo: Jannik Sinner 2510.0, Carlos Alcaraz 2390.0. "
     "Head to head: 3 matches, Jannik Sinner 2, Carlos Alcaraz 1."
@@ -219,15 +216,15 @@ def _fake_template_report():
     return {
         "text": _FAKE_TEMPLATE_TEXT,
         "values": [
-            "0.6378", "0.3622", "0.6698", "0.3302",
+            "0.4642", "0.5358", "23", "4",
             "2500.0", "2400.0", "2510.0", "2390.0",
-            "3", "2", "1", "100", "0.8",
+            "3", "2", "1",
         ],
         "surface_applied": True,
-        "prob_a_calibrated": 0.6378,
-        "prob_b_calibrated": 0.3622,
-        "prob_a_blended": 0.6698,
-        "prob_b_blended": 0.3302,
+        "prob_a_calibrated": 0.4642,
+        "prob_b_calibrated": 0.5358,
+        "prob_a_blended": None,
+        "prob_b_blended": None,
         "tools": {
             "match": {
                 "player_a": {"name": "Jannik Sinner", "overall_elo": 2500.0, "blended_elo": 2510.0},
@@ -358,7 +355,7 @@ def test_report_text_returns_llm_prose():
 def test_report_text_verification_failure_returns_422():
     app = create_app(graph_runner=_never_runner)
     client = TestClient(app)
-    broken_text = _FAKE_LLM_TEXT.replace("0.6378, ", "")
+    broken_text = _FAKE_LLM_TEXT.replace("0.4642, ", "")
     with patch("planner_llm.classify_question", return_value=("match", _MATCH_PLAN)), patch(
         "db.get_connection"
     ), patch("scout_report.build_scout_report", return_value=_fake_template_report()), patch(
@@ -372,7 +369,7 @@ def test_report_text_verification_failure_returns_422():
     assert response.status_code == 422, response.text
     detail = response.json()["detail"]
     assert detail["error"] == "verification_failed"
-    assert "0.6378" in detail["verification"]["missing_required"]
+    assert "0.4642" in detail["verification"]["missing_required"]
     assert "final_text" not in detail
 
 
