@@ -37,7 +37,10 @@ Features enter the regression as A-minus-B differences only
 (see logreg.py), so the model is symmetric under swapping A and B.
 """
 
+import bisect
+import csv
 import datetime as _dt
+import glob
 import math
 import sys
 from pathlib import Path
@@ -336,6 +339,52 @@ class FormState:
 FATIGUE_REST_CAP_DAYS = 60
 FATIGUE_REST_NEUTRAL_DAYS = 7
 
+# --- D1 (Phase D): rest split + approx_match_date -------------------------
+# Carbon (Sec. 28 Row 5 / Sec. 32 Phase B) measured >240d layoffs at
+# -0.41 to -0.45 logit (z < -9), which the 60-day cap on rest_diff
+# makes invisible. The split below keeps rest_diff untouched (frozen
+# models use it) and adds two new A-minus-B diffs alongside it:
+ACUTE_REST_CAP_DAYS = 7      # acute_rest caps at 7d (short-rest/fatigue)
+LAYOFF_THRESHOLD_DAYS = 60   # layoff_logdays is 0 at or below 60d ...
+# ... and ln(days / 60) above it (natural log, base e). It is 0 at
+# exactly 60d and continuous there: 120d -> ln 2 = 0.693, 240d ->
+# ln 4 = 1.386, 365d -> ln(365/60) = 1.806, 500d -> 2.120. A player
+# with no match history scores acute_rest = 7 (the same neutral as
+# _rest) and layoff_logdays = 0 (an unknown player is not a layoff
+# returnee). Rest is whole days between match dates, as in _rest.
+
+# Round -> day offset from the tournament start date (tourney_date).
+# Verified against the actual round strings in tsa.db / wta.db, which
+# contain exactly: R128, R64, R32, R16, QF, SF, F, RR, BR, ER (plus
+# no other values). One day per round is a coarse approximation:
+# Slams really spread early rounds over two days each, so this
+# slightly underestimates late-round dates there, but it keeps every
+# approx date inside the event (max offset 6d, every event lasts
+# >= 7 days) and it is strictly better than tourney_date for the
+# games7/games14 windows, which previously counted games from up to
+# 6 days before the match was actually played. RR (round robin,
+# Tour Finals / Fed Cup ties) has no fixed day, so it takes the
+# mid-event offset 2; BR (bronze-medal match) is played last, offset
+# 6 like a final; ER (early round, 4 ATP ties) offset 0. Unknown or
+# missing round -> 0 (tourney_date itself).
+ROUND_OFFSET_DAYS = {
+    "R128": 0, "R64": 1, "R32": 2, "R16": 3,
+    "QF": 4, "SF": 5, "F": 6,
+    "RR": 2, "BR": 6, "ER": 0,
+}
+
+
+def approx_match_date(tourney_date, round_str):
+    """Reconstructed match date: tourney_date + round offset.
+
+    tourney_date is the tournament START date (every tourney_id in
+    both DBs carries a single tourney_date, span 0 days). round_str
+    is the Sackmann round label; see ROUND_OFFSET_DAYS for the
+    mapping and its caveats.
+    """
+    offset = ROUND_OFFSET_DAYS.get((round_str or "").strip(), 0)
+    return tourney_date + _dt.timedelta(days=offset)
+
 
 class FatigueState:
     """Walk-forward per-player workload from matches already processed.
@@ -360,12 +409,23 @@ class FatigueState:
             "minutes_sum": 0.0, "minutes_n": 0,
         })
 
-    def update(self, winner_id, loser_id, date, total_games, minutes):
+    def update(self, winner_id, loser_id, date, total_games, minutes,
+               match_date=None):
+        """Apply one match result. Call only AFTER features were read.
+
+        `date` is the recorded date (tourney_date). `match_date` is
+        the optional D1 approx_match_date for this match; when given,
+        last_date and the games entries are keyed by it instead, so
+        rest and the games windows are measured from the day the
+        match was actually played. Default None preserves the exact
+        pre-D1 behaviour (all existing callers pass only `date`).
+        """
+        key_date = match_date if match_date is not None else date
         for pid in (winner_id, loser_id):
             entry = self._entry(pid)
             if total_games > 0:
-                entry["last_date"] = date
-                entry["games"].append((date, total_games))
+                entry["last_date"] = key_date
+                entry["games"].append((key_date, total_games))
             if minutes is not None and minutes > 0:
                 entry["last_minutes"] = minutes
                 entry["minutes_sum"] += minutes
@@ -377,6 +437,67 @@ class FatigueState:
             return float(FATIGUE_REST_NEUTRAL_DAYS)
         days = (date - entry["last_date"]).days
         return float(min(max(days, 0), FATIGUE_REST_CAP_DAYS))
+
+    # --- D1 rest split (new; rest_diff above is untouched) -------------
+    def _rest_days(self, player_id, date):
+        """Uncapped whole days since the last played match, or None
+        when the player has no history. Never negative (a match
+        dated before the last recorded one clamps to 0)."""
+        entry = self._players.get(player_id)
+        if entry is None or entry["last_date"] is None:
+            return None
+        return max((date - entry["last_date"]).days, 0)
+
+    def _acute_rest(self, player_id, date):
+        """Days since last match capped at <= 7d (short-rest/fatigue).
+        No history -> 7.0, the same neutral as _rest."""
+        days = self._rest_days(player_id, date)
+        if days is None:
+            return float(ACUTE_REST_CAP_DAYS)
+        return float(min(days, ACUTE_REST_CAP_DAYS))
+
+    def _layoff_logdays(self, player_id, date):
+        """ln(days / 60) for layoffs > 60d, else exactly 0.0 (natural
+        log, base e; 0 at exactly 60d, continuous there). No history
+        -> 0.0. This is the term that sees the >240d layoffs Carbon
+        measured at -0.41 to -0.45 logit: 240d -> 1.386, 365d -> 1.806."""
+        days = self._rest_days(player_id, date)
+        if days is None or days <= LAYOFF_THRESHOLD_DAYS:
+            return 0.0
+        return math.log(days / LAYOFF_THRESHOLD_DAYS)
+
+    def diffs_split(self, player_a, player_b, date):
+        """(acute_rest, layoff_logdays) A-minus-B diffs. NEW (D1);
+        the existing diffs() rest component is untouched."""
+        return (
+            self._acute_rest(player_a, date) - self._acute_rest(player_b, date),
+            self._layoff_logdays(player_a, date)
+            - self._layoff_logdays(player_b, date),
+        )
+
+    def diffs_clean(self, player_a, player_b, approx_date):
+        """(games7_clean, games14_clean) A-minus-B diffs, counting
+        games in the 7/14 days before `approx_date` (the D1
+        reconstructed match date) instead of before tourney_date.
+        NEW (D1); games7_diff/games14_diff are untouched. The state
+        must have been fed with match_date=approx dates (see
+        update()) for the window edges to be exact; fed with plain
+        tourney_dates it still shifts the window forward by the
+        round offset, which is the main correction."""
+        return (
+            self._games_in(player_a, approx_date, 7)
+            - self._games_in(player_b, approx_date, 7),
+            self._games_in(player_a, approx_date, 14)
+            - self._games_in(player_b, approx_date, 14),
+        )
+
+    def games7_diff_clean(self, player_a, player_b, approx_date):
+        return (self._games_in(player_a, approx_date, 7)
+                - self._games_in(player_b, approx_date, 7))
+
+    def games14_diff_clean(self, player_a, player_b, approx_date):
+        return (self._games_in(player_a, approx_date, 14)
+                - self._games_in(player_b, approx_date, 14))
 
     def _games_in(self, player_id, date, days):
         entry = self._players.get(player_id)
@@ -408,6 +529,175 @@ class FatigueState:
     def games7_diff(self, player_a, player_b, date):
         return (self._games_in(player_a, date, 7)
                 - self._games_in(player_b, date, 7))
+
+
+# ---------------------------------------------------------------------------
+# D2 (Phase D): weekly pre-match rankings (Sackmann weekly files)
+# ---------------------------------------------------------------------------
+# Replaces the year-end ranking as the ranking feature. The year-end
+# table is stale mid-season (up to ~12 months old) and can leak
+# future information where a match year's own year-end table is
+# used; the weekly file gives the ranking as of the Monday before
+# the match. The year-end loaders/builders (logreg.py
+# load_year_end_rankings, wta_load.load_year_end_rankings_wta,
+# _rank_feats) are untouched -- frozen models still use them.
+#
+# Source (verified on this machine, 2026-12-30; NO download needed):
+#   WTA: <repo>/data/raw/tennis_wta/wta_rankings_*.csv
+#        6 files, 2,154,318 data rows, ranking_date 1984-01-02 to
+#        2026-06-08, 2,179 distinct ranking dates (2,167 Mondays;
+#        the rest are 1-2 day holiday shifts), 9,900 distinct
+#        player_ids, 100% of which match wta_players ids.
+#   ATP: /home/hatch/workspace/tsa-vm/data/tennis_atp/atp_rankings_*.csv
+#        7 files, 3,420,455 data rows, ranking_date 1973-08-27 to
+#        2026-06-08, 17,033 distinct player_ids, 100% of which
+#        match atp_players ids.
+# Columns: ranking_date (YYYYMMDD), rank, player (Sackmann
+# player_id, same id space as the DBs), points (WTA files carry an
+# extra `tours` column, ignored). Weekly dates are almost always
+# Mondays, 7 days apart (2,129 of 2,178 WTA gaps are exactly 7d).
+#
+# Coverage caveat: both tours' files end 2026-06-08, so matches
+# after 2026-06-08 have NO weekly ranking available from this
+# source (rank_before returns None -> the diff is 0.0, neutral).
+# Train (<=2022) and validation (2023-2024) are fully covered; the
+# locked test (2025-2026) is covered through 2026-06-08 only. A
+# fresher weekly file would be needed before D3b rebuilds rows past
+# that date. TML publishes no weekly-ranking equivalent, so there
+# is no closer alternative on this machine; falling back to
+# year-end for the tail would reintroduce the staleness D2 removes,
+# so the builder returns neutral 0.0 instead (explicit, not silent).
+
+class WeeklyRankings:
+    """Pre-match weekly ranking lookup from Sackmann ranking CSVs.
+
+    Per player, a sorted list of (ranking_date, rank, points).
+    rank_before() returns the latest entry dated STRICTLY BEFORE
+    the match date (no lookahead: a ranking published on the match
+    date itself is never used, since Monday rankings postdate the
+    weekend's finals only in the sense that they already include
+    them -- strictly-before is the conservative rule and matches
+    the year-end convention, whose ranking_date is late December
+    of the prior year). weekly_rank_diff() mirrors the _rank_feats
+    sign convention: logrank_diff = log(rank_B) - log(rank_A)
+    (positive = A better ranked), logpoints_diff =
+    log(points_A + 1) - log(points_B + 1) (positive = A more
+    points). Either side missing -> 0.0 for that component.
+    """
+
+    def __init__(self, per_player=None, n_rows=0, source=""):
+        self._players = per_player or {}
+        self.n_rows = n_rows
+        self.source = source
+        self.n_dup_keys_dropped = 0
+        self.n_dup_rows_dropped = 0
+
+    @classmethod
+    def from_csv_files(cls, paths):
+        """Load one or more Sackmann ranking CSVs (paths may be
+        globs). Returns a WeeklyRankings. Raises FileNotFoundError
+        if no file matches, ValueError if no rows load.
+
+        Duplicate (player, ranking_date) rows: the source
+        contradicts itself for 182 (player, date) keys in
+        2016-2024 (24 players, mostly 2024-04-29; e.g. Raducanu
+        20240429 has (221, 343) AND (302, 236)). Checked against
+        the neighbouring weeks and the players' match records,
+        neither "keep first" nor "keep last" is right in general:
+        for Raducanu/Loeb/Kung/Soboleva the FIRST row matches the
+        adjacent weeks and the second is a stale value from months
+        earlier, while for Prisacariu/Berberovic the SECOND row
+        matches and the first is the outlier. So a contradicted
+        (player, date) is DROPPED entirely (both rows): rank_before
+        then falls back to the previous week's ranking, at most 14
+        days stale and never a contradicted value. Zero matches in
+        2016-2024 fall in any affected window, so the drop changes
+        no walked feature; it only keeps the loader honest. The
+        counts are recorded on the instance (n_dup_keys_dropped,
+        n_dup_rows_dropped).
+        """
+        files = []
+        for p in paths:
+            files.extend(sorted(glob.glob(p)))
+        if not files:
+            raise FileNotFoundError(
+                f"no weekly ranking files match: {paths}")
+        per_player = {}
+        n_rows = 0
+        seen = {}
+        for path in files:
+            with open(path, newline="") as fh:
+                for row in csv.DictReader(fh):
+                    d = _dt.date(int(row["ranking_date"][:4]),
+                                 int(row["ranking_date"][4:6]),
+                                 int(row["ranking_date"][6:8]))
+                    rank = int(row["rank"])
+                    pts = row.get("points")
+                    points = int(pts) if pts not in (None, "") else None
+                    pid = int(row["player"])
+                    key = (pid, d)
+                    seen[key] = seen.get(key, 0) + 1
+                    per_player.setdefault(pid, []).append(
+                        (d, rank, points))
+                    n_rows += 1
+        dup_keys = {k for k, v in seen.items() if v > 1}
+        n_dup_rows = 0
+        if dup_keys:
+            for pid, entries in per_player.items():
+                kept = [e for e in entries if (pid, e[0]) not in dup_keys]
+                n_dup_rows += len(entries) - len(kept)
+                per_player[pid] = kept
+            n_rows -= n_dup_rows
+        for entries in per_player.values():
+            entries.sort()
+        if n_rows == 0:
+            raise ValueError(f"no ranking rows loaded from {files}")
+        obj = cls(per_player, n_rows, source="; ".join(files))
+        obj.n_dup_keys_dropped = len(dup_keys)
+        obj.n_dup_rows_dropped = n_dup_rows
+        return obj
+
+    @classmethod
+    def from_csv_glob(cls, pattern):
+        """Load every file matching one glob pattern."""
+        return cls.from_csv_files([pattern])
+
+    def coverage(self):
+        """(n_rows, n_players, min_ranking_date, max_ranking_date)."""
+        if not self._players:
+            return (0, 0, None, None)
+        dates = [e[0] for v in self._players.values() for e in v]
+        return (self.n_rows, len(self._players), min(dates), max(dates))
+
+    def rank_before(self, player_id, match_date):
+        """(rank, points, ranking_date) of the latest weekly ranking
+        dated STRICTLY BEFORE match_date, or None if the player has
+        no ranking before that date (incl. no history at all)."""
+        entries = self._players.get(player_id)
+        if not entries:
+            return None
+        idx = bisect.bisect_left(entries, (match_date,))
+        if idx == 0:
+            return None
+        d, rank, points = entries[idx - 1]
+        return (rank, points, d)
+
+    def weekly_rank_diff(self, player_a, player_b, match_date):
+        """(logrank_diff, logpoints_diff) A-minus-B, same signs as
+        _rank_feats. Missing either side -> 0.0 for that component."""
+        ra = self.rank_before(player_a, match_date)
+        rb = self.rank_before(player_b, match_date)
+        if (ra is None or rb is None
+                or ra[0] is None or rb[0] is None):
+            logrank_d = 0.0
+        else:
+            logrank_d = math.log(rb[0]) - math.log(ra[0])
+        if (ra is None or rb is None
+                or ra[1] is None or rb[1] is None):
+            logpoints_d = 0.0
+        else:
+            logpoints_d = math.log(ra[1] + 1) - math.log(rb[1] + 1)
+        return logrank_d, logpoints_d
 
 
 # ---------------------------------------------------------------------------
@@ -1395,3 +1685,285 @@ class RetirementState:
             self._flag(self._opp.get(player_a, []), date)
             - self._flag(self._opp.get(player_b, []), date),
         )
+
+
+# ---------------------------------------------------------------------------
+# D4 (Phase D): Challenger / Qualifying Elo
+# ---------------------------------------------------------------------------
+# Interpretation (the review text is ambiguous here, so this is
+# stated explicitly rather than guessed silently). Two readings:
+#   (a) feed Challenger/Qualifying matches into the MAIN Elo update
+#       itself (change compute_elo.py / EloState so the locked Elo
+#       state also updates on them);
+#   (b) keep the main Elo exactly as it is (main-tour matches only)
+#       and maintain a SEPARATE parallel Elo, updated only on
+#       Challenger/Qualifying matches, read as one extra A-minus-B
+#       feature (chall_elo_diff) alongside the existing elo_diff.
+# This work implements (b). Reading (a) would change the frozen
+# Elo baseline and every locked model built on it (ATP 22-col,
+# WTA 20-col: their elo_diff column would move on every row), so
+# it is a baseline change for Au to decide separately, not a
+# feature test. If (b) shows signal, (a) can then be tested as
+# its own decision (it would need a refit and a re-lock).
+#
+# Definition of a "Challenger/Qualifying match" (per tour; the
+# second tiers differ in kind, the concept is the same: matches
+# below the main tour, plus qualifying rounds of main-tour events):
+#   ATP: any row of Sackmann atp_matches_qual_chall_*.csv.
+#        Verified on this machine: every row is level C
+#        (Challenger, main draw and its own Q rounds) or a Q1/Q2/Q3
+#        round at a main-tour level (G/M/A). The loader asserts
+#        this composition and fails loudly on any other row.
+#   WTA: any row of Sackmann wta_matches_qual_itf_*.csv.
+#        ITF tiers (numeric $K levels: 10/15/20/25/35/40/50/60/
+#        75/80/100 across eras), WTA 125s (level C --
+#        the Challenger equivalent; their main-draw matches live
+#        ONLY in these files), and Q1-Q5 rounds of main-tour
+#        events (levels G/P/PM/I/T1-T5/W). The loader asserts the
+#        same predicate. (One exception found: 2024 Buenos Aires 125
+#        sits in wta.db as level W, 31 rows; it is therefore already
+#        in main Elo and is NOT double-counted -- no qual_itf row
+#        exists for it.)
+# What is NOT in either source: the DBs themselves
+# (data/tsa.db / data/wta.db) contain main-draw matches only --
+# no level C (ATP), no Q rounds, no ITF tiers -- verified by
+# GROUP BY tourney_level / round on both tables.
+#
+# Mechanics: ChallEloState wraps the SAME EloState as the locked
+# model (K=32, INITIAL_ELO 1500, surface blend prior 100), so the
+# feature is directly comparable with elo_diff. Differences from
+# the main walk, all deliberate:
+#   - walkovers do NOT update it (B10 rule: a W/O carries no
+#     on-court information). Retirements update normally (B10:
+#     RET counts). The main backtest walk still updates its Elo
+#     on walkovers (frozen quirk, untouched here).
+#   - same-player rows (winner_id == loser_id, the 199999
+#     "Unknown" placeholder) are skipped.
+#   - it is fed ONLY Challenger/Qualifying matches; no main-tour
+#     match ever touches it, and no Challenger/Qualifying match
+#     ever touches any other walk-forward state (serve, form,
+#     fatigue, ...). The D4 test is therefore clean: the only
+#     difference from the D3 z10 rows is one added column.
+# Feature: chall_elo_diff = blended ChallElo(A) - blended
+# ChallElo(B) on the match surface; 0.0 when neither player has
+# Challenger/Qualifying history (both at the 1500 prior).
+#
+# Walk interleaving / leakage rule: the main walk iterates
+# main-tour matches in (tourney_date, tourney_id, match_num)
+# order, unchanged. A pointer advances through the
+# Challenger/Qualifying matches sorted by chall_qual_sort_key
+# (date, tourney_id, 0, match_num) -- the 0 puts a qualifying
+# match BEFORE any main-draw match of the same (date,
+# tourney_id), so a qualifier's main-draw match sees their
+# qualifying wins. A qual match is fed only when its sort key is
+# strictly less than the current main match's key
+# (date, tourney_id, 1, match_num): only Challenger/Qualifying
+# matches from tournaments starting on or before the main
+# match's tournament start date are ever visible -- no
+# lookahead. Same-date ties between a Challenger match and a
+# main-tour match in different cities are unresolvable at
+# tourney_date granularity (the same limitation as the existing
+# walk) and are documented, not silently resolved.
+#
+# Alternatives considered, not built:
+#   - Challenger match-count / recency (e.g. log1p Chall matches
+#     in the last 12 months): measures "playing down" / sharpness,
+#     not skill, and overlaps the layoff features. A follow-up
+#     if chall_elo_diff shows nothing.
+#   - Blending ChallElo into main Elo with a weight: equivalent
+#     to reading (a) with a weight; same frozen-baseline problem.
+#   - Overall-only ChallElo (no surface split): simpler, but the
+#     surface blend is part of the locked formula and Challenger
+#     surfaces vary; keep the blend for comparability.
+#   - Challenger win% (VenueState-style excess): noisier than Elo
+#     for the same history; Elo is the project's established
+#     skill measure.
+
+# Tourney levels that mark a sub-tour event outright (no round
+# check needed): ATP Challenger 'C'; WTA 125s ('C'); WTA ITF
+# prize-money tiers, which are numeric $K codes and changed
+# across eras (10/15/20/25/35/40/50/60/75/80/100 -- the first
+# version of this predicate listed only the 2024 tiers
+# {15,35,50,75,100} and the loader's fail-loud assert caught
+# the 1990s $10K/$25K and 2017 $60K/$80K rows before any
+# selection ran; the predicate is now "all digits", which covers
+# every tier the full-history survey found). Any other level
+# counts only as a qualifying round (Q + digits: Q1-Q5 in the
+# early years; QF is a quarterfinal and must NOT match).
+CHALL_QUAL_LEVELS = {"C"}
+
+
+def _is_qual_round(round_str):
+    """Q1..Q5 (early years had 4- and 5-round qualifying draws).
+    QF is a quarterfinal, not a qualifying round."""
+    r = (round_str or "").strip()
+    return len(r) >= 2 and r[0] == "Q" and r[1:].isdigit()
+
+
+def is_chall_qual_match(m):
+    """True iff m is a Challenger/Qualifying match (see D4 header).
+
+    m needs tourney_level and round. Level C / numeric ITF tier
+    counts outright; any other level counts only as a qualifying
+    round (Q1-Q5). A main-draw main-tour row returns False.
+    """
+    level = (m.get("tourney_level") or "").strip()
+    if level in CHALL_QUAL_LEVELS or level.isdigit():
+        return True
+    return _is_qual_round(m.get("round"))
+
+
+def chall_qual_sort_key(m):
+    """Sort key for a Challenger/Qualifying match: (date, tourney_id,
+    0, match_num). The 0 sorts it before main-draw matches of the
+    same (date, tourney_id) -- see the D4 header for why."""
+    return (m["tourney_date"], m["tourney_id"], 0, m["match_num"])
+
+
+def main_match_sort_key(m):
+    """Sort key for a main-tour match in the D4 merge: (date,
+    tourney_id, 1, match_num). Main matches keep their existing
+    relative order; the 1 only separates them from qual matches
+    of the same (date, tourney_id)."""
+    return (m["tourney_date"], m["tourney_id"], 1, m["match_num"])
+
+
+def load_chall_qual_matches(paths, end_date=None):
+    """Load Challenger/Qualifying matches from Sackmann qual files.
+
+    paths: list of glob patterns (ATP atp_matches_qual_chall_*.csv
+    and/or WTA wta_matches_qual_itf_*.csv). end_date: optional
+    date; rows dated after it are dropped (ATP: 2024-12-31, the
+    selection window; WTA: the frozen locked-test cutoff
+    2026-05-25 -- a post-cutoff qual match must not feed a test
+    row). Returns (rows, stats): rows are dicts with tourney_id,
+    tourney_name, surface, tourney_level, tourney_date (date),
+    match_num (int), winner_id, loser_id, score, round -- the
+    fields ChallEloState needs -- sorted by chall_qual_sort_key.
+    Rows with missing ids or unparseable dates are skipped and
+    counted. Any row failing is_chall_qual_match raises
+    ValueError: a main-tour row in a qual file would silently
+    contaminate the Challenger Elo, so the loader fails loudly
+    instead of feeding it.
+    """
+    files = []
+    for p in paths:
+        files.extend(sorted(glob.glob(p)))
+    if not files:
+        raise FileNotFoundError(
+            f"no Challenger/Qualifying files match: {paths}")
+    rows = []
+    stats = {"n_files": len(files), "n_rows_read": 0,
+             "n_rows_kept": 0, "n_dropped_after_end_date": 0,
+             "n_skipped_no_ids": 0, "n_skipped_bad_date": 0,
+             "levels": {}, "rounds": {}}
+    for path in files:
+        with open(path, newline="", encoding="utf-8") as fh:
+            for r in csv.DictReader(fh):
+                stats["n_rows_read"] += 1
+                raw_date = (r.get("tourney_date") or "").strip()
+                try:
+                    d = _dt.date(int(raw_date[:4]), int(raw_date[4:6]),
+                                 int(raw_date[6:8]))
+                except (ValueError, IndexError):
+                    stats["n_skipped_bad_date"] += 1
+                    continue
+                if end_date is not None and d > end_date:
+                    stats["n_dropped_after_end_date"] += 1
+                    continue
+                try:
+                    w_id = int(r["winner_id"])
+                    l_id = int(r["loser_id"])
+                    mnum = int(r["match_num"])
+                except (TypeError, ValueError):
+                    stats["n_skipped_no_ids"] += 1
+                    continue
+                m = {
+                    "tourney_id": r.get("tourney_id"),
+                    "tourney_name": r.get("tourney_name") or None,
+                    "surface": r.get("surface") or None,
+                    "tourney_level": (r.get("tourney_level") or "").strip(),
+                    "tourney_date": d,
+                    "match_num": mnum,
+                    "winner_id": w_id,
+                    "loser_id": l_id,
+                    "score": r.get("score") or None,
+                    "round": (r.get("round") or "").strip(),
+                }
+                if not is_chall_qual_match(m):
+                    raise ValueError(
+                        f"non-Challenger/Qualifying row in {path}: "
+                        f"level={m['tourney_level']!r} "
+                        f"round={m['round']!r} "
+                        f"tourney={m['tourney_id']!r} "
+                        f"match_num={mnum}")
+                stats["levels"][m["tourney_level"]] = \
+                    stats["levels"].get(m["tourney_level"], 0) + 1
+                stats["rounds"][m["round"]] = \
+                    stats["rounds"].get(m["round"], 0) + 1
+                rows.append(m)
+                stats["n_rows_kept"] += 1
+    rows.sort(key=chall_qual_sort_key)
+    stats["date_range"] = (
+        str(rows[0]["tourney_date"]) if rows else None,
+        str(rows[-1]["tourney_date"]) if rows else None)
+    return rows, stats
+
+
+class ChallEloState:
+    """Parallel Elo fed ONLY on Challenger/Qualifying matches.
+
+    Wraps EloState (elo_state.py) with the locked model's exact
+    formulas (K=32, prior 100, 1500 start), so chall_elo_diff is
+    directly comparable with elo_diff. update_match() skips
+    walkovers (B10: no on-court information) and same-player rows
+    (the 199999 placeholder); retirements update normally.
+    Call only AFTER the feature was read for the current match.
+    """
+
+    def __init__(self):
+        # Local import, two spellings: the runners run with
+        # scripts/backtest on sys.path ("elo_state"), while a
+        # package import (scripts.backtest.features) needs the
+        # dotted path. elo_state does not import features, so
+        # there is no cycle either way.
+        try:
+            from elo_state import EloState
+        except ImportError:  # pragma: no cover - import style
+            from scripts.backtest.elo_state import EloState
+        self._elo = EloState()
+        self._seen = set()
+        self.n_fed = 0
+        self.n_skipped_walkover = 0
+        self.n_skipped_same_player = 0
+
+    def update_match(self, m):
+        """Apply one Challenger/Qualifying match result."""
+        w_id, l_id = m["winner_id"], m["loser_id"]
+        if w_id is None or l_id is None:
+            return
+        if w_id == l_id:
+            self.n_skipped_same_player += 1
+            return
+        _wg, _lg, _sets, _retired, walkover = parse_score(m.get("score"))
+        if walkover:
+            self.n_skipped_walkover += 1
+            return
+        self._elo.update(w_id, l_id, m.get("surface"))
+        self._seen.add(w_id)
+        self._seen.add(l_id)
+        self.n_fed += 1
+
+    def diff(self, player_a, player_b, surface):
+        """Blended ChallElo(A) - blended ChallElo(B), 0.0 when
+        neither player has Challenger/Qualifying history."""
+        blended_a, _, _, _ = self._elo.blended(player_a, surface)
+        blended_b, _, _, _ = self._elo.blended(player_b, surface)
+        return blended_a - blended_b
+
+    def has_history(self, player_id):
+        """True once the player has played a fed Chall/Qual match."""
+        return player_id in self._seen
+
+    def n_players(self):
+        return len(self._seen)

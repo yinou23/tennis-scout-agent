@@ -487,9 +487,24 @@ class TwentyTwoColState:
         self.serve = ServeState()
         self.recent_serve = RecentServeState()
         self.fatigue = FatigueState(tour_mean_minutes=tour_mean_minutes)
+        # D6: parallel approx-dated fatigue state for the layoff
+        # offset arm (layoff_offset.py). It feeds NO locked feature
+        # -- it exists only so the arm can read layoff days measured
+        # exactly as D1 measures them (approx match dates), instead
+        # of the tourney-date-keyed `fatigue` state above, which
+        # would understate a layoff by the round offset (0-6 days).
+        self.fatigue_layoff = FatigueState(
+            tour_mean_minutes=tour_mean_minutes)
         self.clutch = ClutchState()
         self.winrate = WinRateState()
         self.event = EventState()
+
+    def layoff_days(self, a_id, b_id, approx_date):
+        """(days_A, days_B) since each player's last played match,
+        D1's measure (approx-dated state; None = no history).
+        Read-only; the arm never writes state."""
+        return (self.fatigue_layoff._rest_days(a_id, approx_date),
+                self.fatigue_layoff._rest_days(b_id, approx_date))
 
     def features(self, a_id, b_id, surface, date, best_of,
                  tourney_id=None, tourney_name=None, weekly_date=None):
@@ -589,6 +604,12 @@ class TwentyTwoColState:
             m["l_sv_gms"], m["l_bp_faced"], m["l_bp_saved"],
         )
         self.fatigue.update(w_id, l_id, date, total_games, m.get("minutes"))
+        # D6: feed the parallel approx-dated state the SAME match
+        # (last_date keyed by the reconstructed played date, exactly
+        # as D1's fatigue_approx in the row builders).
+        self.fatigue_layoff.update(
+            w_id, l_id, date, total_games, m.get("minutes"),
+            match_date=approx_match_date(date, m.get("round")))
         self.clutch.update(w_id, l_id, m.get("score"), m.get("best_of"))
         self.winrate.update(w_id, l_id, surface)
         self.event.update(w_id, l_id, m["tourney_id"], total_games)

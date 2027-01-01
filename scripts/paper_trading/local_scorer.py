@@ -25,6 +25,7 @@ records it on every row; the ingestion script alerts when the TML
 source lags.
 """
 
+import hashlib
 import math
 import os
 import sqlite3
@@ -67,6 +68,46 @@ except ImportError:  # pragma: no cover - module lives beside this file
         import wta_twenty_col
     except ImportError:
         wta_twenty_col = None
+
+# Qual-merged arm (Phase D, qual-merge adoption, 2026-12-31; D4
+# combo, adopted 2026-12-31 ~11:57 EST by Au): the ADOPTED 2027
+# models -- ATP 23-col qual-merged+chall
+# (twentytwo_col_qualmerge.py) and WTA 21-col qual-merged+chall
+# (wta_twenty_col_qm.py). Same lazy-tolerant import pattern as the
+# frozen arm below. These are what _locked_module returns now; the
+# qual-merged-WITHOUT-chall models (22-col / 20-col, same modules'
+# QUALMERGE_*/QM_* constants) stay reachable via
+# get_qm_nochall_probability for reference, and the frozen modules
+# stay imported so the pre-adoption path remains reachable for
+# regression checks (get_frozen_probability).
+try:
+    import twentytwo_col_qualmerge
+except ImportError:  # pragma: no cover - module lives beside this file
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        import twentytwo_col_qualmerge
+    except ImportError:
+        twentytwo_col_qualmerge = None
+try:
+    import wta_twenty_col_qm
+except ImportError:  # pragma: no cover - module lives beside this file
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        import wta_twenty_col_qm
+    except ImportError:
+        wta_twenty_col_qm = None
+
+# D6 layoff-offset arm (layoff_offset.py). Lazy-tolerant like the
+# locked arms above: if the module is missing, the arm reports
+# layoff_offset_missing and the locked arm still works.
+try:
+    import layoff_offset
+except ImportError:  # pragma: no cover - module lives beside this file
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        import layoff_offset
+    except ImportError:
+        layoff_offset = None
 
 INITIAL_ELO = 1500.0
 DEFAULT_K = 32.0
@@ -417,23 +458,114 @@ def get_20col_probability(conn, name_a, name_b, surface=None,
 
 
 # ---------------------------------------------------------------------------
-# Locked arm (Phase D, D3e/D3f): locked 2027 logreg models.
-# ATP 22-col (twentytwo_col.py) + WTA 20-col (wta_twenty_col.py).
-# This is the default logreg arm: snapshot.py records its probs as
-# prob_locked_a/b. The 20-col arm above is superseded and kept only
-# for reproducing pre-lock rows.
+# Locked arm (Phase D, D3e/D3f, adopted 2026-12-31 by Au on BOTH
+# tours; D4 combo adopted 2026-12-31 ~11:57 EST by Au): the
+# qual-merged+chall 2027 logreg models -- ATP 23-col
+# (twentytwo_col_qualmerge.py) and WTA 21-col
+# (wta_twenty_col_qm.py). Elo in both models INCLUDES tour
+# qualifying (fed into the main Elo walk); Challenger + ITF live
+# only in the redefined ChallEloState, and chall_elo_diff IS the
+# adopted 23rd / 21st column of each model. This is the default
+# logreg arm: snapshot.py records its probs as prob_20col_a/b.
+# The qual-merged-WITHOUT-chall models (ATP 22-col / WTA 20-col,
+# same modules' QUALMERGE_*/QM_* constants) are kept reachable
+# via get_qm_nochall_probability for reference only; the frozen
+# pre-adoption models (twentytwo_col.py / wta_twenty_col.py) are
+# kept reachable via get_frozen_probability for regression checks
+# only; the 20-col arm above is superseded and kept only for
+# reproducing pre-lock rows.
 # ---------------------------------------------------------------------------
 
+# Exact per-row model strings recorded in locked_model_version.
+# They name the qual-merged+chall model, its source JSON, C, and
+# the Elo definition (tour qual included, ChallEloState C+ITF).
+# Deliberately NOT the modules' MODEL_VERSION literals: those do
+# not state the Elo definition.
+LOCKED_MODEL_VERSIONS = {
+    "atp": (
+        "23-col qual-merged+chall (d4combo_locked_test_atp.json refit, "
+        "C=0.01, no intercept, Elo incl. tour qual, ChallEloState C+ITF)"
+    ),
+    "wta": (
+        "21-col qual-merged+chall full-rebuild run5 "
+        "(d4combo_locked_test_wta.json candidate refit, "
+        "C=1.0, no intercept, Elo incl. tour qual, ChallEloState C+ITF)"
+    ),
+}
+
+# Exact per-row model strings of the qual-merged-WITHOUT-chall
+# reference path (get_qm_nochall_probability): the models the
+# locked arm returned before the D4-combo wiring (2026-12-31),
+# i.e. the qual-merge adoption strings. Kept so rows recorded
+# on 2026-12-31 before the wiring can still be reproduced.
+QM_NOCHALL_MODEL_VERSIONS = {
+    "atp": (
+        "22-col qual-merged (qualmerge_locked_test_atp.json refit, "
+        "C=0.01, no intercept, Elo incl. tour qual)"
+    ),
+    "wta": (
+        "20-col qual-merged full-rebuild run5 "
+        "(qualmerge_locked_test_wta.json candidate refit, "
+        "C=1.0, no intercept, Elo incl. tour qual)"
+    ),
+}
+
+# Qual-merged-without-chall constants, per tour, as (coef attr,
+# scaler-mean attr, scaler-scale attr, n_cols, column-list attr)
+# on the qual-merged module. The no-chall probability applies
+# these to the first n_cols features of the locked state's
+# probability_with_features (the chall column is appended last,
+# so the first n_cols features are exactly the qual-merged
+# model's columns).
+_QM_NOCHALL_ATTRS = {
+    "atp": ("QUALMERGE_COEF", "QUALMERGE_SCALER_MEAN",
+            "QUALMERGE_SCALER_SCALE", 22, "ADOPTED_COLUMNS_QM"),
+    "wta": ("QM_COEF", "QM_SCALER_MEAN",
+            "QM_SCALER_SCALE", 20, "ADOPTED_COLUMNS"),
+}
+
 # Cache of built locked states, keyed by (tour, db path, mtime_ns,
-# size, weekly fingerprint): a full-history replay is ~5-10 s, so
-# one replay per snapshot run is accepted and shared by every match
-# in that run. The key invalidates when the DB file changes
-# (ingestion) or the weekly ranking CSVs change (refresh), so a
-# later run replays against fresh data.
+# size, weekly fingerprint, qual-feed fingerprint, module content
+# hash): a full-history replay is ~5-10 s, so one replay per
+# snapshot run is accepted and shared by every match in that run.
+# The key invalidates when the DB file changes (ingestion), the
+# weekly ranking CSVs change (refresh), the qual-feed CSVs change
+# (feed rewrite), or the arm's module file changes (a coefficient
+# or wiring edit -- e.g. the D4-combo chall wiring), so a later
+# run replays against fresh data and fresh code.
 _LOCKED_CACHE = {}
+_FROZEN_CACHE = {}
 
 
 def _locked_module(tour="atp"):
+    return twentytwo_col_qualmerge if _tour(tour) == "atp" else wta_twenty_col_qm
+
+
+def _qm_nochall_module(tour="atp"):
+    """Qual-merged-WITHOUT-chall reference path
+    (get_qm_nochall_probability, V4): the SAME qual-merged
+    modules as the locked arm -- the no-chall coefficients live
+    in them (QUALMERGE_*/QM_* constants), applied in
+    local_scorer to the locked state's first 22 / 20 features.
+    No separate module exists or is needed."""
+    return _locked_module(tour)
+
+
+def qm_nochall_model_version(tour="atp"):
+    """MODEL_VERSION string of the qual-merged-without-chall
+    reference arm for the tour, or None if its module is
+    missing."""
+    mod = _qm_nochall_module(tour)
+    if mod is None:
+        return None
+    return QM_NOCHALL_MODEL_VERSIONS[_tour(tour)]
+
+
+def _frozen_module(tour="atp"):
+    """Pre-adoption frozen models (twentytwo_col / wta_twenty_col).
+
+    Regression path only (get_frozen_probability, V4). Never the
+    default locked arm since the Dec 31, 2026 adoption."""
     return twentytwo_col if _tour(tour) == "atp" else wta_twenty_col
 
 
@@ -441,10 +573,19 @@ def locked_model_version(tour="atp"):
     """MODEL_VERSION string of the locked arm for the tour, or None
     if its module is missing."""
     mod = _locked_module(tour)
+    if mod is None:
+        return None
+    return LOCKED_MODEL_VERSIONS[_tour(tour)]
+
+
+def frozen_model_version(tour="atp"):
+    """MODEL_VERSION string of the pre-adoption frozen arm for the
+    tour, or None if its module is missing."""
+    mod = _frozen_module(tour)
     return mod.MODEL_VERSION if mod is not None else None
 
 
-def _locked_db_key(tour="atp", data_dir=None):
+def _state_db_key(tour="atp", data_dir=None, module=None):
     tour = _tour(tour)
     directory = Path(data_dir) if data_dir else DATA_DIR
     path = directory / ("wta.db" if tour == "wta" else "tsa.db")
@@ -455,8 +596,10 @@ def _locked_db_key(tour="atp", data_dir=None):
         db_part = (str(path), None, None)
     # Weekly ranking CSVs feed the locked models: their fingerprint
     # joins the key so a rankings refresh invalidates the cache.
+    # The qual-merged modules import _default_weekly_glob from the
+    # frozen modules, so the attribute exists on both.
     weekly_part = None
-    mod = _locked_module(tour)
+    mod = module if module is not None else _locked_module(tour)
     if mod is not None:
         try:
             import glob as _glob
@@ -466,7 +609,43 @@ def _locked_db_key(tour="atp", data_dir=None):
                 for p in _glob.glob(pattern)))
         except Exception:  # noqa: BLE001 - fingerprint is best-effort
             weekly_part = None
-    return (tour,) + db_part + (weekly_part,)
+    # Qual-feed CSVs feed the qual-merged models (the frozen
+    # modules have no _default_qual_glob, so their key is
+    # unaffected): a feed rewrite invalidates the cache.
+    qual_part = None
+    if mod is not None:
+        try:
+            import glob as _glob
+            qual_fn = getattr(mod, "_default_qual_glob", None)
+            if qual_fn is not None:
+                pattern = qual_fn(data_dir)
+                qual_part = tuple(sorted(
+                    (str(p), os.stat(p).st_mtime_ns, os.stat(p).st_size)
+                    for p in _glob.glob(pattern)))
+        except Exception:  # noqa: BLE001 - fingerprint is best-effort
+            qual_part = None
+    # Module file content: the arm's module carries the adopted
+    # coefficients (D4-combo 23/21-col since Dec 31, 2026 ~11:57
+    # EST). A module edit -- a coefficient change, a wiring
+    # change -- must invalidate the cache even when the DB and
+    # the CSVs are untouched, or a stale state would keep
+    # scoring with the old model.
+    module_part = None
+    if mod is not None:
+        try:
+            module_part = hashlib.sha256(
+                Path(mod.__file__).read_bytes()).hexdigest()
+        except Exception:  # noqa: BLE001 - fingerprint is best-effort
+            module_part = None
+    return (tour,) + db_part + (weekly_part, qual_part, module_part)
+
+
+def _locked_db_key(tour="atp", data_dir=None):
+    return _state_db_key(tour, data_dir, module=_locked_module(tour))
+
+
+def _frozen_db_key(tour="atp", data_dir=None):
+    return _state_db_key(tour, data_dir, module=_frozen_module(tour))
 
 
 def get_locked_state(tour="atp", data_dir=None):
@@ -497,21 +676,51 @@ def get_locked_state(tour="atp", data_dir=None):
     return state
 
 
+def get_frozen_state(tour="atp", data_dir=None):
+    """Pre-adoption frozen-model state built from the local tour DB
+    (full replay). Regression path only (V4): cached per (DB file
+    version, weekly CSV fingerprint) -- see _FROZEN_CACHE. Raises
+    FileNotFoundError if the DB is absent or no weekly ranking CSV
+    matches, ImportError if the arm's module is missing.
+    """
+    mod = _frozen_module(tour)
+    if mod is None:
+        raise ImportError(f"frozen arm module not available (tour={tour})")
+    key = _frozen_db_key(tour, data_dir)
+    state = _FROZEN_CACHE.get(key)
+    if state is not None:
+        return state
+    # Keep at most one cached state: a stale DB version must not
+    # linger once ingestion has replaced the file.
+    _FROZEN_CACHE.clear()
+    path = Path(key[1])
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        state = mod.build_state(conn, data_dir=data_dir)
+    finally:
+        conn.close()
+    _FROZEN_CACHE[key] = state
+    return state
+
+
 def get_locked_probability(conn, name_a, name_b, surface=None,
                            match_date=None, best_of=3, tour="atp",
                            data_dir=None, tournament=None):
-    """Locked-model probability that A beats B (ATP 22-col, WTA 20-col).
+    """Locked-model probability that A beats B (ATP 23-col
+    qual-merged+chall, WTA 21-col qual-merged+chall; D4 combo
+    adopted Dec 31, 2026 ~11:57 EST).
 
     conn is an open connection to the tour DB (used for the player
     lookup); the feature state is built from the tour DB file
-    (cached per file version + weekly CSV fingerprint -- the first
-    call in a process pays the ~5-10 s replay, later calls reuse
-    it). match_date is the match date (datetime.date or ISO string;
-    defaults to today UTC); best_of is 3 or 5 (snapshot.py infers 5
-    for Slams / Davis Cup from the tournament name, else 3).
-    tournament is the tournament name (feeds the ATP home country;
-    event_games_diff is 0.0 live -- no tourney_id -- see
-    twentytwo_col.py / wta_twenty_col.py).
+    (cached per file version + weekly CSV fingerprint + qual-feed
+    fingerprint -- the first call in a process pays the ~5-10 s
+    replay, later calls reuse it). match_date is the match date
+    (datetime.date or ISO string; defaults to today UTC); best_of
+    is 3 or 5 (snapshot.py infers 5 for Slams / Davis Cup from the
+    tournament name, else 3). tournament is the tournament name
+    (feeds the ATP home country; event_games_diff is 0.0 live --
+    no tourney_id -- see twentytwo_col_qualmerge.py /
+    wta_twenty_col_qm.py).
 
     Returns None if either name matches no player; an
     {"ambiguous": True, ...} dict on a multi-match; an {"error": ...}
@@ -581,7 +790,284 @@ def get_locked_probability(conn, name_a, name_b, surface=None,
     return {
         "prob_a_locked": round(float(p_a), 4),
         "prob_b_locked": round(float(1.0 - p_a), 4),
+        "model": LOCKED_MODEL_VERSIONS[tour],
+        "features": {k: round(float(v), 4) for k, v in feats.items()},
+        "data_as_of": data_as_of(conn, tour),
+    }
+
+
+def get_qm_nochall_probability(conn, name_a, name_b, surface=None,
+                               match_date=None, best_of=3, tour="atp",
+                               data_dir=None, tournament=None):
+    """Qual-merged-WITHOUT-chall probability that A beats B (ATP
+    22-col qual-merged, WTA 20-col qual-merged full-rebuild run5).
+
+    Reference path only (V4): the models the locked arm returned
+    before the D4-combo wiring (2026-12-31), kept so rows
+    recorded on 2026-12-31 before the wiring can still be
+    reproduced. Same lookup, canonical lower-id orientation, and
+    return shape as get_locked_probability, and the SAME locked
+    state (get_locked_state -- the walk is identical; only the
+    coefficient application differs): the first 22 / 20 features
+    of state.probability_with_features, scored with the modules'
+    QUALMERGE_*/QM_* coefficients + scaler (the chall column is
+    appended last, so the first 22 / 20 features are exactly the
+    qual-merged model's columns). The "model" string is the
+    qual-merge adoption string (QM_NOCHALL_MODEL_VERSIONS).
+    Never the default locked arm since the Dec 31, 2026 D4-combo
+    adoption.
+    """
+    tour = _tour(tour)
+    mod = _qm_nochall_module(tour)
+    if mod is None:
+        return {"error": "qm_nochall_arm_missing"}
+    if match_date is None:
+        match_date = datetime.now(timezone.utc).date()
+    elif isinstance(match_date, str):
+        match_date = date.fromisoformat(match_date[:10])
+    players = {}
+    for side, name in (("a", name_a), ("b", name_b)):
+        candidates = find_players(conn, name, tour)
+        if not candidates:
+            return None
+        if len(candidates) > 1:
+            return {
+                "ambiguous": True,
+                "side": side,
+                "candidates": [
+                    {"player_id": pid, "name": f"{first} {last}".strip()}
+                    for pid, first, last in candidates
+                ],
+            }
+        players[side] = candidates[0]
+    try:
+        state = get_locked_state(tour=tour, data_dir=data_dir)
+    except (FileNotFoundError, ImportError, ValueError) as exc:
+        return {"error": f"locked_state:{exc}"}
+    coef_attr, mean_attr, scale_attr, n_cols, cols_attr = \
+        _QM_NOCHALL_ATTRS[tour]
+    coef = getattr(mod, coef_attr)
+    scaler_mean = getattr(mod, mean_attr)
+    scaler_scale = getattr(mod, scale_attr)
+    columns = getattr(mod, cols_attr)
+    id_a, id_b = players["a"][0], players["b"][0]
+    try:
+        if tour == "atp":
+            if id_a < id_b:
+                _p, feats = state.probability_with_features(
+                    id_a, id_b, surface, match_date, best_of,
+                    tourney_name=tournament)
+                lo_feats = feats
+                a_is_lo = True
+            else:
+                _p, feats = state.probability_with_features(
+                    id_b, id_a, surface, match_date, best_of,
+                    tourney_name=tournament)
+                lo_feats = feats
+                a_is_lo = False
+        else:
+            if id_a < id_b:
+                _p, feats = state.probability_with_features(
+                    id_a, id_b, surface, match_date)
+                lo_feats = feats
+                a_is_lo = True
+            else:
+                _p, feats = state.probability_with_features(
+                    id_b, id_a, surface, match_date)
+                lo_feats = feats
+                a_is_lo = False
+        x = [float(lo_feats[c]) for c in columns[:n_cols]]
+        z = sum(c * (v - m) / s for c, v, m, s in
+                zip(coef, x, scaler_mean, scaler_scale))
+        p_canon = _sigmoid(z)
+        p_a = p_canon if a_is_lo else 1.0 - p_canon
+    except (FileNotFoundError, ValueError) as exc:
+        return {"error": f"locked_state:{exc}"}
+    return {
+        "prob_a_locked": round(float(p_a), 4),
+        "prob_b_locked": round(float(1.0 - p_a), 4),
+        "model": QM_NOCHALL_MODEL_VERSIONS[tour],
+        "features": {k: round(float(v), 4) for k, v in feats.items()},
+        "data_as_of": data_as_of(conn, tour),
+    }
+
+
+def get_frozen_probability(conn, name_a, name_b, surface=None,
+                           match_date=None, best_of=3, tour="atp",
+                           data_dir=None, tournament=None):
+    """Pre-adoption frozen-model probability that A beats B (ATP
+    22-col frozen, WTA 20-col frozen; d071241).
+
+    Regression path only (V4): same lookup, canonical lower-id
+    orientation, and return shape as get_locked_probability, but
+    scored through the frozen modules (twentytwo_col.py /
+    wta_twenty_col.py) and their frozen Elo (tour qual NOT
+    included). Use it to reproduce the d071241 spot checks
+    (ATP Sinner vs Alcaraz Hard Australian Open 0.4963/0.5037;
+    WTA Sabalenka vs Swiatek 0.4512/0.5488). Never the default
+    locked arm since the Dec 31, 2026 qual-merge adoption. The
+    qual-merged-without-chall reference path is separate
+    (get_qm_nochall_probability).
+    """
+    tour = _tour(tour)
+    mod = _frozen_module(tour)
+    if mod is None:
+        return {"error": "frozen_arm_missing"}
+    if match_date is None:
+        match_date = datetime.now(timezone.utc).date()
+    elif isinstance(match_date, str):
+        match_date = date.fromisoformat(match_date[:10])
+    players = {}
+    for side, name in (("a", name_a), ("b", name_b)):
+        candidates = find_players(conn, name, tour)
+        if not candidates:
+            return None
+        if len(candidates) > 1:
+            return {
+                "ambiguous": True,
+                "side": side,
+                "candidates": [
+                    {"player_id": pid, "name": f"{first} {last}".strip()}
+                    for pid, first, last in candidates
+                ],
+            }
+        players[side] = candidates[0]
+    try:
+        state = get_frozen_state(tour=tour, data_dir=data_dir)
+    except (FileNotFoundError, ImportError, ValueError) as exc:
+        return {"error": f"frozen_state:{exc}"}
+    id_a, id_b = players["a"][0], players["b"][0]
+    try:
+        if tour == "atp":
+            if id_a < id_b:
+                p_canon, feats = state.probability_with_features(
+                    id_a, id_b, surface, match_date, best_of,
+                    tourney_name=tournament)
+                p_a = p_canon
+            else:
+                p_canon, feats = state.probability_with_features(
+                    id_b, id_a, surface, match_date, best_of,
+                    tourney_name=tournament)
+                p_a = 1.0 - p_canon
+        else:
+            if id_a < id_b:
+                p_canon, feats = state.probability_with_features(
+                    id_a, id_b, surface, match_date)
+                p_a = p_canon
+            else:
+                p_canon, feats = state.probability_with_features(
+                    id_b, id_a, surface, match_date)
+                p_a = 1.0 - p_canon
+    except (FileNotFoundError, ValueError) as exc:
+        return {"error": f"frozen_state:{exc}"}
+    return {
+        "prob_a_locked": round(float(p_a), 4),
+        "prob_b_locked": round(float(1.0 - p_a), 4),
         "model": mod.MODEL_VERSION,
+        "features": {k: round(float(v), 4) for k, v in feats.items()},
+        "data_as_of": data_as_of(conn, tour),
+    }
+
+
+# ---------------------------------------------------------------------------
+# D6 layoff-offset arm (Phase D): prediction-time logit offset on the
+# locked model. OPT-IN ONLY -- get_locked_probability above is
+# unchanged and remains the default. The arm is NOT adopted: on
+# validation 2023-2024 it does not help either tour (WTA
+# D=-0.000020, z=-0.60; ATP D=+0.000015, z=+1.22; see
+# scripts/backtest/outputs/d6_layoff_offset.json). It is wired here
+# so it can be recorded as a shadow arm (e.g. in snapshot.py)
+# without touching the locked path.
+# ---------------------------------------------------------------------------
+
+def get_locked_probability_with_layoff(conn, name_a, name_b, surface=None,
+                                       match_date=None, best_of=3, tour="atp",
+                                       data_dir=None, tournament=None):
+    """Locked-model probability plus the D6 layoff-offset arm.
+
+    Same lookup / canonical lower-id orientation as
+    get_locked_probability, then the layoff offset from
+    layoff_offset.py applied in that orientation and mapped back
+    to the named sides. Layoff days are read from the state's
+    approx-dated fatigue state against the actual match date
+    (live, the match date is what approx_match_date estimates).
+    beta is the frozen train fit per tour (layoff_offset.BETA_*).
+
+    Returns None / {"ambiguous": ...} / {"error": ...} exactly as
+    get_locked_probability; otherwise {"prob_a_locked",
+    "prob_b_locked", "prob_a_layoff", "prob_b_layoff",
+    "layoff_days_a", "layoff_days_b", "layoff_delta_logit",
+    "layoff_beta", "model", "data_as_of"} with full (unrounded)
+    probabilities. prob_b_layoff = 1 - prob_a_layoff by the
+    swap-symmetry of the offset.
+    """
+    tour = _tour(tour)
+    mod = _locked_module(tour)
+    if mod is None:
+        return {"error": "locked_arm_missing"}
+    if layoff_offset is None:
+        return {"error": "layoff_offset_missing"}
+    if match_date is None:
+        match_date = datetime.now(timezone.utc).date()
+    elif isinstance(match_date, str):
+        match_date = date.fromisoformat(match_date[:10])
+    players = {}
+    for side, name in (("a", name_a), ("b", name_b)):
+        candidates = find_players(conn, name, tour)
+        if not candidates:
+            return None
+        if len(candidates) > 1:
+            return {
+                "ambiguous": True,
+                "side": side,
+                "candidates": [
+                    {"player_id": pid, "name": f"{first} {last}".strip()}
+                    for pid, first, last in candidates
+                ],
+            }
+        players[side] = candidates[0]
+    try:
+        state = get_locked_state(tour=tour, data_dir=data_dir)
+    except (FileNotFoundError, ImportError, ValueError) as exc:
+        return {"error": f"locked_state:{exc}"}
+    beta = layoff_offset.BETA_ATP if tour == "atp" else layoff_offset.BETA_WTA
+    if beta is None:
+        return {"error": "layoff_beta_not_frozen"}
+    id_a, id_b = players["a"][0], players["b"][0]
+    try:
+        if id_a < id_b:
+            lo_id, hi_id = id_a, id_b
+            a_is_lo = True
+        else:
+            lo_id, hi_id = id_b, id_a
+            a_is_lo = False
+        if tour == "atp":
+            p_canon, feats = state.probability_with_features(
+                lo_id, hi_id, surface, match_date, best_of,
+                tourney_name=tournament)
+        else:
+            p_canon, feats = state.probability_with_features(
+                lo_id, hi_id, surface, match_date)
+        days_lo, days_hi = state.layoff_days(lo_id, hi_id, match_date)
+        delta = layoff_offset.offset_logit(days_lo, days_hi, beta)
+        p_canon_adj = layoff_offset.apply_offset(
+            p_canon, days_lo, days_hi, beta)
+        p_a = p_canon_adj if a_is_lo else 1.0 - p_canon_adj
+        p_a_locked = p_canon if a_is_lo else 1.0 - p_canon
+        days_a = days_lo if a_is_lo else days_hi
+        days_b = days_hi if a_is_lo else days_lo
+    except (FileNotFoundError, ValueError) as exc:
+        return {"error": f"locked_state:{exc}"}
+    return {
+        "prob_a_locked": float(p_a_locked),
+        "prob_b_locked": float(1.0 - p_a_locked),
+        "prob_a_layoff": float(p_a),
+        "prob_b_layoff": float(1.0 - p_a),
+        "layoff_days_a": days_a,
+        "layoff_days_b": days_b,
+        "layoff_delta_logit": float(delta if a_is_lo else -delta),
+        "layoff_beta": beta,
+        "model": LOCKED_MODEL_VERSIONS[tour],
         "features": {k: round(float(v), 4) for k, v in feats.items()},
         "data_as_of": data_as_of(conn, tour),
     }

@@ -101,7 +101,19 @@ def test_health_endpoint():
     client = TestClient(app)
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "step": "week5-step1"}
+    assert response.json() == {
+        "status": "ok",
+        "step": "week5-step1",
+        "versions": {
+            "project": "1.0 (2026-12-31)",
+            "frontend": "1.0 (2026-12-31)",
+            "backend": "1.0 (2026-12-31)",
+            "model": "1.0 (2026-12-31)",
+            "database": "1.0 (2026-12-31)",
+            "pipeline": "1.0 (2026-12-31)",
+            "news": "1.0 (2026-12-31)",
+        },
+    }
 
 
 @pytest.mark.skipif(not TESTCLIENT_AVAILABLE, reason="fastapi/httpx not installed, TestClient tests skipped")

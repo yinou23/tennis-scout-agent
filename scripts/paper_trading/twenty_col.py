@@ -78,6 +78,17 @@ SHRINK_K_GAMES = 50
 FATIGUE_REST_CAP_DAYS = 60
 FATIGUE_REST_NEUTRAL_DAYS = 7
 
+# --- D1 (Phase D): rest split (features.py, verbatim port) --------------
+# Carbon measured >240d layoffs at -0.41 to -0.45 logit (z < -9),
+# which the 60-day cap on rest_diff makes invisible. The split
+# keeps rest_diff untouched and adds acute_rest (<=7d) +
+# layoff_logdays (ln(days/60) above 60d). The D6 layoff-offset arm
+# (layoff_offset.py) reads _rest_days / _layoff_logdays off a
+# parallel approx-dated FatigueState; the locked features never
+# use these methods.
+ACUTE_REST_CAP_DAYS = 7      # acute_rest caps at 7d (short-rest/fatigue)
+LAYOFF_THRESHOLD_DAYS = 60   # layoff_logdays is 0 at or below 60d ...
+
 RECENT_SERVE_DAYS = 60
 RECENT_SERVE_SHRINK_K = 20
 
@@ -450,16 +461,61 @@ class FatigueState:
             "minutes_sum": 0.0, "minutes_n": 0,
         })
 
-    def update(self, winner_id, loser_id, date, total_games, minutes):
+    def update(self, winner_id, loser_id, date, total_games, minutes,
+               match_date=None):
+        """Apply one match result. Call only AFTER features were read.
+
+        `date` is the recorded date (tourney_date). `match_date` is
+        the optional D1 approx_match_date for this match; when given,
+        last_date and the games entries are keyed by it instead, so
+        rest and the games windows are measured from the day the
+        match was actually played. Default None preserves the exact
+        pre-D1 behaviour (all existing callers pass only `date`).
+        """
+        key_date = match_date if match_date is not None else date
         for pid in (winner_id, loser_id):
             entry = self._entry(pid)
             if total_games > 0:
-                entry["last_date"] = date
-                entry["games"].append((date, total_games))
+                entry["last_date"] = key_date
+                entry["games"].append((key_date, total_games))
             if minutes is not None and minutes > 0:
                 entry["last_minutes"] = minutes
                 entry["minutes_sum"] += minutes
                 entry["minutes_n"] += 1
+
+    def _rest_days(self, player_id, date):
+        """Uncapped whole days since the last played match, or None
+        when the player has no history. Never negative (a match
+        dated before the last recorded one clamps to 0)."""
+        entry = self._players.get(player_id)
+        if entry is None or entry["last_date"] is None:
+            return None
+        return max((date - entry["last_date"]).days, 0)
+
+    def _acute_rest(self, player_id, date):
+        """Days since last match capped at <= 7d (short-rest/fatigue).
+        No history -> 7.0, the same neutral as _rest."""
+        days = self._rest_days(player_id, date)
+        if days is None:
+            return float(ACUTE_REST_CAP_DAYS)
+        return float(min(days, ACUTE_REST_CAP_DAYS))
+
+    def _layoff_logdays(self, player_id, date):
+        """ln(days / 60) for layoffs > 60d, else exactly 0.0 (natural
+        log, base e; 0 at exactly 60d, continuous there). No history
+        -> 0.0."""
+        days = self._rest_days(player_id, date)
+        if days is None or days <= LAYOFF_THRESHOLD_DAYS:
+            return 0.0
+        return math.log(days / LAYOFF_THRESHOLD_DAYS)
+
+    def diffs_split(self, player_a, player_b, date):
+        """(acute_rest, layoff_logdays) A-minus-B diffs. D1."""
+        return (
+            self._acute_rest(player_a, date) - self._acute_rest(player_b, date),
+            self._layoff_logdays(player_a, date)
+            - self._layoff_logdays(player_b, date),
+        )
 
     def _rest(self, player_id, date):
         entry = self._players.get(player_id)

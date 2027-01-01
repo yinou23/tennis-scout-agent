@@ -76,22 +76,43 @@ Sources:
                    MAX(tourney_date); elo_data_lag_hours is
                    recorded on every row (hours from that max
                    date to now).
-  LOCAL locked   -> (D3e/D3f, 2026-12-30): the locked 2027 logreg
-                   models -- ATP 22-col (twentytwo_col.py) and WTA
-                   20-col (wta_twenty_col.py) -- via
+  LOCAL locked   -> (D3e/D3f, 2026-12-30; qual-merged adoption,
+                   2026-12-31; D4-combo chall wiring, 2026-12-31):
+                   the ADOPTED 2027 logreg models -- ATP 23-col
+                   qual-merged+chall (twentytwo_col_qualmerge.py)
+                   and WTA 21-col qual-merged+chall
+                   (wta_twenty_col_qm.py) -- via
                    local_scorer.get_locked_probability, over a
                    full-history replay of the local tour DB
                    (~5-10 s per run, cached per DB version +
-                   weekly CSV fingerprint). Recorded as
-                   prob_20col_a/b: the COLUMN NAME is retained
-                   from the C0 20-col arm because the frozen
-                   evidence gate is judged from these columns;
-                   the per-row locked_model_version column names
-                   the exact model (ATP 22-col / WTA 20-col).
-                   The old 20-col arm (twenty_col.py) is
-                   superseded and no longer called; WTA rows now
-                   get locked probs too (previously NULL: the WTA
-                   13-col model had failed its locked test).
+                   weekly CSV fingerprint + qual-feed fingerprint
+                   + module content hash).
+                   Elo in both models INCLUDES tour qualifying
+                   (fed into the main Elo walk); Challenger + ITF
+                   live only in the redefined ChallEloState, and
+                   chall_elo_diff IS the adopted 23rd (ATP) /
+                   21st (WTA) column (chall coef ATP +0.074022,
+                   WTA +0.110258; locked-test Briers ATP 0.214389,
+                   WTA frozen 0.211451 / supplementary 0.211624).
+                   Recorded as prob_20col_a/b: the COLUMN NAME is
+                   retained from the C0 20-col arm because the
+                   frozen evidence gate is judged from these
+                   columns; the per-row locked_model_version
+                   column names the exact qual-merged+chall model
+                   (ATP 23-col qual-merged+chall / WTA 21-col
+                   qual-merged+chall full-rebuild run5). The
+                   qual-merged-WITHOUT-chall models (ATP 22-col /
+                   WTA 20-col) remain reachable in local_scorer
+                   only (get_qm_nochall_probability, reference
+                   checks); the pre-adoption frozen models
+                   (twentytwo_col.py / wta_twenty_col.py) remain
+                   reachable in local_scorer only
+                   (get_frozen_probability, regression checks);
+                   snapshot.py never calls them. The old 20-col
+                   arm (twenty_col.py) is superseded and no
+                   longer called; WTA rows get locked probs too
+                   (previously NULL: the WTA 13-col model had
+                   failed its locked test).
   LOCAL news    -> (C4b, 2026-12-30): news-adjusted probabilities
                    for both arms from news_adjust.py (route-1,
                    scoring version event-route1-20261230), as of
@@ -577,16 +598,18 @@ def _due_anchors(conn, tournament, player_a, player_b, start_time, now):
 
 def _local_model_values(player_a, player_b, surface, tour, data_dir, now,
                         match_date=None, best_of=3, tournament=None):
-    """Model probs from nd's LOCAL DBs via local_scorer (A3 + D3e/D3f + C4b).
+    """Model probs from nd's LOCAL DBs via local_scorer (A3 + D3e/D3f + C4b,
+    qual-merged adoption 2026-12-31; D4-combo chall wiring 2026-12-31).
 
     Returns a dict with the Elo arm (model_a/b, model_a/b_bl,
     model_as_of, surface_applied, lag_hours), the locked logreg arm
     (prob_20col_a/b -- column name retained from C0, see header;
-    ATP 22-col + WTA 20-col, with locked_model_version naming the
-    exact model), the overall Elo ratings (elo_a/b, for the
-    eval-DB writer), and the news arm (prob_*_news_* and news_*
-    keys from news_adjust.adjust_match_probs, as of the snapshot
-    time `now`). error is None on success; a locked-arm failure is
+    ATP 23-col qual-merged+chall + WTA 21-col qual-merged+chall
+    full-rebuild run5, Elo incl. tour qual, chall_elo_diff as the
+    23rd / 21st column, with locked_model_version naming the exact
+    model), the overall Elo ratings (elo_a/b, for the eval-DB
+    writer), and the news arm (prob_*_news_* and news_* keys from
+    news_adjust.adjust_match_probs, as of the snapshot time `now`). error is None on success; a locked-arm failure is
     reported in the error string as a "locked:..." suffix and leaves
     the Elo values intact (the Elo arm never depends on the locked
     arm). A news failure leaves the news keys NULL and the base
@@ -639,11 +662,15 @@ def _local_model_values(player_a, player_b, surface, tour, data_dir, now,
             # exists in the players table but has no Elo row.
             out["error"] = f"local_no_elo:{res.get('name')}"
             return out
-        # D3e/D3f: locked arm (ATP 22-col + WTA 20-col; same conn,
-        # state cached per DB file + weekly CSV fingerprint).
-        # The Elo values above are final whatever happens here.
+        # D3e/D3f, qual-merged adoption 2026-12-31, D4-combo chall
+        # wiring 2026-12-31: locked arm (ATP 23-col
+        # qual-merged+chall + WTA 21-col qual-merged+chall; same
+        # conn, state cached per DB file + weekly CSV fingerprint
+        # + qual-feed fingerprint + module content hash). The Elo
+        # values above are final whatever happens here.
         # prob_20col_a/b keep the C0 column name (frozen evidence
-        # gate); locked_model_version names the exact model.
+        # gate); locked_model_version names the exact
+        # qual-merged+chall model.
         prob_locked_a = prob_locked_b = None
         locked_version = None
         err_locked = None
@@ -712,8 +739,8 @@ def _local_model_values(player_a, player_b, surface, tour, data_dir, now,
 def _fetch_match_values(api_base, player_a, player_b, surface,
                         tour="atp", data_dir=None, now=None,
                         match_date=None, tournament=None):
-    """Fetch model probs (LOCAL Elo, A3; LOCAL locked logreg, D3e/D3f;
-    LOCAL news, C4b) and market prices.
+    """Fetch model probs (LOCAL Elo, A3; LOCAL locked logreg, D3e/D3f
+    qual-merged 2026-12-31 + D4-combo chall wiring 2026-12-31; LOCAL news, C4b) and market prices.
 
     /market still comes from Cloud Run (live prices, not frozen
     data). The model probabilities come from nd's local DBs, NOT

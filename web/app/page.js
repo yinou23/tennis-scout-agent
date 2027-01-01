@@ -59,12 +59,14 @@ const PLAYERS_WTA = [
 
 const TOUR_PLAYERS = { atp: PLAYERS_ATP, wta: PLAYERS_WTA };
 
-// Default matchup per tour. WTA defaults to Swiatek vs Sabalenka
-// on Hard; ATP keeps Sinner vs Alcaraz on Hard. Surface stays
-// Hard for both.
+// Default matchup per tour (Au decision, Dec 31 2026 ~21:26 EST):
+// top 2 per tour by ranking. WTA defaults to Rybakina vs
+// Andreeva on Hard; ATP defaults to Zverev vs Sinner on Hard.
+// Surface stays Hard for both. Previous defaults (Sinner vs
+// Alcaraz / Swiatek vs Sabalenka) superseded.
 const TOUR_DEFAULTS = {
-  atp: { playerA: "Jannik Sinner", playerB: "Carlos Alcaraz" },
-  wta: { playerA: "Iga Swiatek", playerB: "Aryna Sabalenka" },
+  atp: { playerA: "Alexander Zverev", playerB: "Jannik Sinner" },
+  wta: { playerA: "Elena Rybakina", playerB: "Mirra Andreeva" },
 };
 
 // Low-poly avatars in web/public/players/. All 16 files face right;
@@ -146,6 +148,7 @@ const STRINGS = {
     marketLoading: "正在拉取市场数据",
     marketUpdateFailed: "更新失败，显示旧数据",
     marketAutoRefresh: "市场自动刷新",
+    newsLink: "新闻",
     fullReport: "完整报告",
     rewriteWithAI: "生成完整报告",
     rewritingReport: "正在生成完整报告…",
@@ -214,6 +217,7 @@ const STRINGS = {
     marketLoading: "Loading market data",
     marketUpdateFailed: "Refresh failed, showing older data",
     marketAutoRefresh: "Market Auto Refresh",
+    newsLink: "News",
     fullReport: "Full report",
     rewriteWithAI: "Rewrite with AI",
     rewritingReport: "Writing full report…",
@@ -739,8 +743,13 @@ export default function Home() {
   // move, so a cached copy is correct until the database is
   // updated, at which point the default-report file is
   // regenerated. If the file is missing, fall back to /report.
-  // ATP: /default-report.json (Sinner / Hard / Alcaraz).
-  // WTA: /default-report-wta.json (Swiatek / Hard / Sabalenka).
+  // ATP: /default-report.json (Zverev / Hard / Sinner).
+  // WTA: /default-report-wta.json (Rybakina / Hard / Andreeva).
+  // NOTE (Dec 31 2026): the cached files still hold the old
+  // matchups' text (Sinner vs Alcaraz / Swiatek vs Sabalenka,
+  // frozen-model numbers). They must be regenerated via /report
+  // + LLM prose at deploy time; do NOT ship the new defaults
+  // with the stale cached text.
   async function loadCachedDefault(tourValue) {
     const tValue = tourValue || tour;
     const d = TOUR_DEFAULTS[tValue];
@@ -918,6 +927,7 @@ export default function Home() {
             <button type="button" className={lang === "en" ? "lang-opt active" : "lang-opt"} onClick={() => setLang("en")}>EN</button>
             <button type="button" className={lang === "zh" ? "lang-opt active" : "lang-opt"} onClick={() => setLang("zh")}>CN</button>
           </div>
+          <a className="header-auto-btn" href="/news">{t.newsLink}</a>
         </div>
       </header>
 
@@ -1188,6 +1198,7 @@ export default function Home() {
       </section>
 
       <footer className="site-footer">
+        <span>TSA 1.0 (2026-12-31) · Frontend 1.0 (2026-12-31)</span>
         <a href="https://github.com/yinou23/tennis-scout-agent" target="_blank" rel="noreferrer">GitHub</a>
       </footer>
     </main>

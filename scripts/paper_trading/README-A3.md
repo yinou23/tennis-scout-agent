@@ -157,16 +157,32 @@ VM dev files if needed).
 
 ## Arms implemented (stretch — honest status)
 
-> Update (D3e/D3f, 2026-12-30): this section predates C0/C4b and is
-> stale as written. Current state: the 20-col arm WAS implemented
-> (C0, `twenty_col.py` + `local_scorer.get_20col_probability`), the
-> news arms WERE implemented (C4b, `news_adjust.py`, route-1
+> Update (D3e/D3f, 2026-12-30; qual-merged adoption, 2026-12-31;
+> D4-combo chall wiring, 2026-12-31): this section predates C0/C4b
+> and is stale as written. Current state: the 20-col arm WAS
+> implemented (C0, `twenty_col.py` +
+> `local_scorer.get_20col_probability`), the news arms WERE
+> implemented (C4b, `news_adjust.py`, route-1
 > event-route1-20261230), and both are now superseded by the locked
-> arm -- ATP 22-col (`twentytwo_col.py`) + WTA 20-col
-> (`wta_twenty_col.py`) via `local_scorer.get_locked_probability`,
-> recorded as prob_20col_a/b (column name retained for the frozen
-> evidence gate) with `locked_model_version` naming the exact model.
-> The bullets below are the pre-C0 status, kept for history.
+> arm -- ATP 23-col qual-merged+chall
+> (`twentytwo_col_qualmerge.py`, chall_elo_diff as the 23rd column,
+> coef +0.074022; locked-test Brier 0.214389 vs qual-merged base
+> 0.214474, head-to-head D=−0.000085, z=−0.51; validation 0.210105,
+> z=−3.28) + WTA 21-col qual-merged+chall full-rebuild run5
+> (`wta_twenty_col_qm.py`, chall_elo_diff as the 21st column, coef
+> +0.110258; frozen 0.211451, z=−1.36; supplementary 0.211624,
+> z=−0.68; validation 0.211036, z=−1.29) via
+> `local_scorer.get_locked_probability`, recorded as prob_20col_a/b
+> (column name retained for the frozen evidence gate) with
+> `locked_model_version` naming the exact qual-merged+chall model.
+> Elo in both adopted models INCLUDES tour qualifying (fed into the
+> main Elo walk); the qual-merged-WITHOUT-chall models (ATP 22-col
+> / WTA 20-col) remain reachable in local_scorer only
+> (`get_qm_nochall_probability`, reference checks) and the
+> pre-adoption frozen models (`twentytwo_col.py` /
+> `wta_twenty_col.py`, d071241) remain reachable in local_scorer
+> only (`get_frozen_probability`, regression checks). The bullets
+> below are the pre-C0 status, kept for history.
 
 - IMPLEMENTED: baseline arm only (Elo blend + calibration) in
   `snapshot.py` + `local_scorer.py`, and as `model_prob_a/b` in

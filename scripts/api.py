@@ -132,6 +132,20 @@ except ImportError:  # pragma: no cover - assistant VM has no fastapi, Mac does
     FASTAPI_AVAILABLE = False
 
 
+# Component versions (two-part, with update date). All components
+# start at 1.0 on the 2027-model deploy (2026-12-31). Each component
+# bumps independently from here; /health reports them all.
+VERSIONS = {
+    "project": "1.0 (2026-12-31)",
+    "frontend": "1.0 (2026-12-31)",
+    "backend": "1.0 (2026-12-31)",
+    "model": "1.0 (2026-12-31)",
+    "database": "1.0 (2026-12-31)",
+    "pipeline": "1.0 (2026-12-31)",
+    "news": "1.0 (2026-12-31)",
+}
+
+
 def _build_summary(report):
     """Return build_summary(report), or None if unavailable.
 
@@ -534,7 +548,7 @@ def create_app(graph_runner=None):
 
     @app.get("/health")
     def health():
-        return {"status": "ok", "step": "week5-step1"}
+        return {"status": "ok", "step": "week5-step1", "versions": VERSIONS}
 
     @app.post("/report")
     def report(request: ReportRequest):

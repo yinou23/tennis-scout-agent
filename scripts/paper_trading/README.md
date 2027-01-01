@@ -1,5 +1,7 @@
 # Paper-trading recorder (2027 season)
 
+Model version: 1.0 (2026-12-31). ATP 23-col (locked 22 + chall_elo_diff), WTA 21-col (locked 20 + chall_elo_diff), qual-merged Elo. Baselines: Sinner 2406.47, Alcaraz 2327.39, Sabalenka 2125.45, Swiatek 2109.31. Brier: ATP 0.214205, WTA supplementary 0.211313.
+
 Record everything raw; no betting rule lives here. Any rule
 (edge threshold, stake, platform) is a filter applied later,
 over `snapshots` joined to `results`.
@@ -79,10 +81,10 @@ new times.
 | surface | surface requested (Hard/Clay/Grass/Carpet/NULL) |
 | surface_applied | 1 = model used the surface, 0 = overall-Elo-only, NULL = unknown |
 | model_version | constant, from tennis_tools.py: "K32 overall Elo + surface blend prior100 + calibration a=0.8, b=0.0" |
-| locked_model_version | locked logreg arm for the tour: "22-col logreg (logreg_round4_atp_d1d2_z10_homeglicko.json final), C=0.01 l1=0.0, no intercept" (ATP) or "20-col logreg (logreg_round4_wta_d1d2_z10.json final), C=1.0 l1=0.0, no intercept" (WTA); NULL when the locked arm failed (see report_error) |
+| locked_model_version | locked logreg arm for the tour (D4-combo chall wiring 2026-12-31): "23-col qual-merged+chall (d4combo_locked_test_atp.json refit, C=0.01, no intercept, Elo incl. tour qual, ChallEloState C+ITF)" (ATP) or "21-col qual-merged+chall full-rebuild run5 (d4combo_locked_test_wta.json candidate refit, C=1.0, no intercept, Elo incl. tour qual, ChallEloState C+ITF)" (WTA); NULL when the locked arm failed (see report_error). Elo includes tour qualifying in both models; chall_elo_diff is the adopted 23rd (ATP) / 21st (WTA) column (chall coef ATP +0.074022, WTA +0.110258). The qual-merged-without-chall models (ATP 22-col / WTA 20-col) and the pre-adoption frozen models (ATP 22-col / WTA 20-col, d071241) remain reachable in local_scorer only (get_qm_nochall_probability / get_frozen_probability, reference and regression checks). |
 | model_data_as_of | from the /report summary (2026-05-25 at last check) |
 | model_prob_a/b, model_prob_a/b_blended | summary prob_a/b_calibrated and prob_a/b_blended (0-1) |
-| prob_20col_a/b | locked logreg arm (D3e/D3f): ATP 22-col / WTA 20-col. Column name retained from the C0 20-col arm because the frozen evidence gate is judged from these columns; locked_model_version names the exact model. Rows before 2026-12-30 hold the old frozen ATP 20-col (WTA NULL). |
+| prob_20col_a/b | locked logreg arm (D3e/D3f; qual-merged adoption 2026-12-31; D4-combo chall wiring 2026-12-31): ATP 23-col qual-merged+chall (`twentytwo_col_qualmerge.py`, locked-test Brier 0.214389 vs qual-merged base 0.214474, head-to-head D=−0.000085, z=−0.51; validation 0.210105, z=−3.28) / WTA 21-col qual-merged+chall full-rebuild run5 (`wta_twenty_col_qm.py`, frozen 0.211451, z=−1.36; supplementary 0.211624, z=−0.68; validation 0.211036, z=−1.29). Elo in both models includes tour qualifying (fed into the main Elo walk; Challenger + ITF live only in the redefined ChallEloState, and chall_elo_diff IS the adopted 23rd / 21st column). Column name retained from the C0 20-col arm because the frozen evidence gate is judged from these columns; locked_model_version names the exact model. Rows before 2026-12-30 hold the old frozen ATP 20-col (WTA NULL); rows 2026-12-30–31 hold the pre-adoption frozen 22-col/20-col (d071241) or the qual-merged-without-chall 22-col/20-col, depending on when they were recorded; rows from the D4-combo wiring (2026-12-31) hold the 23-col / 21-col values. The qual-merged-without-chall values remain reproducible via local_scorer.get_qm_nochall_probability. |
 | prob_elo_news_a/b, prob_20col_news_a/b | news-adjusted arms (C4b, route-1 event-route1-20261230): sigmoid(logit(base) + delta_match); prob_20col_news_* now carry the news-adjusted locked-arm probs (both tours) |
 | prob_elo_news_sub_a/b, prob_20col_news_sub_a/b | conservative sub-arms (C4b): same with delta_match clipped to ±0.20067 logit |
 | news_delta_logit | per-match contribution delta_match (A−B, clipped ±0.50 logit), as of snapshot_time; S_flag is \|delta\| ≥ 0.02 (evidence gate) |

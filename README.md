@@ -10,6 +10,15 @@ The writer only uses verified outputs, and it rewrites rather than
 generates: it must copy numbers exactly, with no rounding, no percent
 conversion, and no invented numbers.
 
+## Versions
+
+Project 1.0 (2026-12-31). Frontend 1.0 (2026-12-31). Backend 1.0
+(2026-12-31). Model 1.0 (2026-12-31). Database 1.0 (2026-12-31).
+Data pipeline 1.0 (2026-12-31). News 1.0 (2026-12-31). Each
+component bumps independently from here; the version lives in
+that component's natural place (footer, /health, model docs,
+Data section, pipeline and news script headers).
+
 ## What it does
 
 - Answers a matchup question with a structured scouting report:
@@ -181,6 +190,9 @@ Chinese, otherwise it is English, with English as the default.
 This applies to answers and to errors.
 
 ## Data and coverage
+
+Database version: 1.0 (2026-12-31). ATP 200,830 rows to 2026-12-07,
+WTA 161,047 rows to 2026-11-16.
 
 Source: Jeff Sackmann ATP data, imported main tour only, from
 a mirror, because the original repositories are no longer public

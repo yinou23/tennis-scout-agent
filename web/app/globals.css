@@ -9,7 +9,7 @@ main { margin: 0 auto; max-width: 1060px; padding: 28px 16px 56px; }
 .topbar { align-items: center; border-bottom: 1px solid #263248; display: flex; justify-content: space-between; gap: 12px; margin-bottom: 20px; padding-bottom: 16px; }
 .topbar-right { align-items: center; display: flex; gap: 8px; }
 .status-pill { align-items: center; background: #1e293b; border: 1px solid #475569; border-radius: 999px; color: #e2e8f0; display: flex; font-size: 13px; gap: 8px; padding: 6px 12px; }
-.lang-switch { background: #1e293b; border: 1px solid #334155; border-radius: 999px; display: flex; padding: 2px; }
+.lang-switch { background: #1e293b; border: 1px solid #334155; border-radius: 999px; display: flex; padding: 2px; width: fit-content; }
 .lang-opt { background: transparent; border: 0; border-radius: 999px; color: #94a3b8; cursor: pointer; font-size: 12px; font-weight: 600; margin-top: 0; padding: 4px 8px; }
 .lang-opt.active { background: #4ade80; color: #0f172a; }
 .lang-switch .lang-opt:hover { background: transparent; color: #e2e8f0; }
