@@ -145,7 +145,6 @@ const STRINGS = {
     marketUnavailable: "市场数据暂时不可用",
     marketLoading: "正在拉取市场数据",
     marketUpdateFailed: "更新失败，显示旧数据",
-    marketAutoRefresh: "市场自动刷新",
     newsLink: "新闻",
     fullReport: "完整报告",
     rewriteWithAI: "生成完整报告",
@@ -212,7 +211,6 @@ const STRINGS = {
     marketUnavailable: "Market data unavailable",
     marketLoading: "Loading market data",
     marketUpdateFailed: "Refresh failed, showing older data",
-    marketAutoRefresh: "Market Auto Refresh",
     newsLink: "News",
     fullReport: "Full report",
     rewriteWithAI: "Rewrite with AI",
@@ -581,7 +579,6 @@ export default function Home() {
     const id = setInterval(() => setNowTick((v) => v + 1), 30 * 1000);
     return () => clearInterval(id);
   }, []);
-  const [marketAuto, setMarketAuto] = useState(true);
   const [marketRefreshFailed, setMarketRefreshFailed] = useState(false);
   const [matches, setMatches] = useState({ status: "idle", rows: [] });
 
@@ -663,7 +660,7 @@ export default function Home() {
   // /market cache, so a faster interval would only re-fetch
   // the same cached numbers.
   useEffect(() => {
-    if (!marketPair || !marketAuto) return undefined;
+    if (!marketPair) return undefined;
     const tick = () => {
       if (!document.hidden) fetchMarket(marketPair.a, marketPair.b, { silent: true, tour: marketPair.tour });
     };
@@ -678,7 +675,7 @@ export default function Home() {
       clearInterval(id);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [marketPair, marketAuto, marketUpdatedAt]);
+  }, [marketPair, marketUpdatedAt]);
 
   async function fetchMarket(a, b, opts) {
     const silent = opts && opts.silent;
@@ -905,15 +902,16 @@ export default function Home() {
   return (
     <main>
       <header className="topbar">
-        <h1>Tennis Scout <span className="title-agent">Agent</span></h1>
+        <h1>
+          <span
+            className={`dot ${connected === null ? "dot-pending" : connected ? "dot-ok" : "dot-bad"}`}
+            title={connected === null ? "..." : connected ? t.connected : t.notConnected}
+            aria-label={connected === null ? "..." : connected ? t.connected : t.notConnected}
+            style={{ marginRight: 10 }}
+          />
+          Tennis Scout <span className="title-agent">Agent</span>
+        </h1>
         <div className="topbar-right">
-          <span className="status-pill">
-            <span className={`dot ${connected ? "dot-ok" : "dot-bad"}`} />
-            {connected === null ? "..." : connected ? t.connected : t.notConnected}
-          </span>
-          <button type="button" className={`header-auto-btn${marketAuto ? " on" : ""}`} aria-pressed={marketAuto} onClick={() => setMarketAuto(!marketAuto)}>
-            {t.marketAutoRefresh}
-          </button>
           <div className="lang-switch" role="group" aria-label="Tour">
             <button type="button" className={tour === "atp" ? "lang-opt active" : "lang-opt"} onClick={() => switchTour("atp")}>ATP</button>
             <button type="button" className={tour === "wta" ? "lang-opt active" : "lang-opt"} onClick={() => switchTour("wta")}>WTA</button>
@@ -1186,8 +1184,7 @@ export default function Home() {
       </section>
 
       <footer className="site-footer">
-        <span>TSA 1.0 (2026-12-31) · Frontend 1.0 (2026-12-31)</span>
-        <a href="https://github.com/yinou23/tennis-scout-agent" target="_blank" rel="noreferrer">GitHub</a>
+        <span>v1.0</span>
       </footer>
     </main>
   );

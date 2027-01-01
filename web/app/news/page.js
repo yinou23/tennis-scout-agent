@@ -68,21 +68,6 @@ const CHANNEL_EN = {
   no: "None",
 };
 
-const ABOUT_ZH =
-  "抓取到的新闻按事件归并，事件是计分单位，条目是证据：跟进只更新事件的维度，不重复加权。" +
-  "时钟只在有新进展时刷新，转载不刷新。半衰期按事件定，退赛到该站结束前不衰减。" +
-  "所有分数都是 v1 先验，不是已验证的常数，一条条看，有问题直接反馈。";
-
-const ABOUT_EN =
-  "Crawled news is grouped into events. The event is the scoring unit; items are evidence: " +
-  "a follow-up only updates the event's dimensions, never double-counts. " +
-  "The clock refreshes only on a real development, never on a republication. " +
-  "Half-life is set per event; a withdrawal does not decay until that tournament ends. " +
-  "All scores are v1 priors, not verified constants. Review them one by one and send feedback on anything wrong.";
-
-const FORMULA_ZH = "分数 = 方向 × 严重度/5 × 可信度 × 相关性 × 新颖性 × 衰减，上限 ±5pp。";
-const FORMULA_EN = "Score = direction × severity/5 × credibility × relevance × novelty × decay, capped at ±5pp.";
-
 // Frontend-only translations of the Chinese strings stored in
 // news-events.json. The data file itself is untouched.
 const GATE_EN = {
@@ -92,21 +77,37 @@ const GATE_EN = {
   "教练变动只影响备战，分值本来就小": "Coaching changes only affect preparation; scores are small by design",
   "严重舆论事件，暂只记录不计分，2027 赛季后定":
     "Major controversy, recorded only for now; scoring to be decided after the 2027 season",
+  "Route-1 主臂 gate_channel=0，最终分 0.00pp (C3)":
+    "Route-1 primary arm gate_channel=0, final score 0.00pp (C3)",
+  "无实质性条目：以全部条目计分 (B2 回退)":
+    "No substantive items: scored on all items (B2 fallback)",
+  "恢复性消息不翻正：伤病事件最终分封顶为 0 (B1)":
+    "Recovery news does not flip positive: injury event final score capped at 0 (B1)",
 };
 
+// Gate notes are composites: base parts joined by "；". Split
+// and translate each part, so a new combination still renders
+// in English instead of falling back to raw Chinese.
 function gateNoteText(note, lang) {
   if (!note) return "";
-  return lang === "en" ? GATE_EN[note] || note : note;
+  if (lang !== "en") return note;
+  return note.split("；").map((part) => GATE_EN[part] || part).join("; ");
 }
 
 function halfLifeText(hl, lang) {
   if (lang !== "en") return hl;
-  if (hl === "48 小时") return "48 hours";
-  if (hl === "168 小时") return "168 hours";
-  if (hl === "336 小时") return "336 hours";
-  const m = /^到 (.+) 结束前不衰减$/.exec(hl);
+  const m = /^(\d+) (小时|天)(.*)$/.exec(hl);
   if (m) {
-    const name = m[1]
+    const unit = m[2] === "小时" ? "hours" : "days";
+    const rest = m[3]
+      .replace("（教练影子列沿用旧 14 天）", " (coaching shadow column uses the old 14 days)")
+      .replace("（轻伤）", " (minor injury)")
+      .replace("（手术/大停赛）", " (surgery / major layoff)");
+    return `${m[1]} ${unit}${rest}`;
+  }
+  const until = /^到 (.+) 结束前不衰减$/.exec(hl);
+  if (until) {
+    const name = until[1]
       .split(" ")
       .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
       .join(" ");
@@ -124,6 +125,8 @@ function credDetailText(d, lang) {
 function noteText(note, lang) {
   if (lang !== "en") return note;
   if (note === "事件建立") return "Event created";
+  if (note === "观点/评论：不改严重度/方向/时钟 (B2)")
+    return "Opinion/comment: does not change severity/direction/clock (B2)";
   if (note === "转载，无维度变化，时钟不刷新")
     return "Republication, no dimension change, clock not refreshed";
   if (note === "方向翻转（+1 → -1）") return "Direction flipped (+1 → -1)";
@@ -154,7 +157,6 @@ const STRINGS = {
     titleMain: "News Review",
     settings: "Settings",
     language: "Language",
-    about: "About",
     loading: "Loading…",
     loadFailed: "Failed to load data: ",
     loggedOnly: "Logged only",
@@ -171,7 +173,6 @@ const STRINGS = {
     score: "Score",
     channel: "Performance channel",
     gateNote: "Gate note",
-    gateLine: "Events with performance channel 'no' score 0; see the gate note.",
     itemsTitle: "Items",
     dirItem: "Direction",
     sevItem: "Severity",
@@ -183,7 +184,6 @@ const STRINGS = {
     titleMain: "新闻点评",
     settings: "设置",
     language: "语言",
-    about: "关于",
     loading: "正在加载…",
     loadFailed: "数据加载失败：",
     loggedOnly: "只记录",
@@ -200,7 +200,6 @@ const STRINGS = {
     score: "分数",
     channel: "表现通道",
     gateNote: "通道说明",
-    gateLine: "表现通道为 no 的事件最终分为 0，原因见通道说明。",
     itemsTitle: "条目",
     dirItem: "方向",
     sevItem: "严重度",
@@ -516,10 +515,6 @@ export default function NewsPage() {
               <button type="button" className={lang === "zh" ? "lang-opt active" : "lang-opt"} onClick={() => setLang("zh")}>CN</button>
             </span>
           </p>
-          <h2>{t.about}</h2>
-          <p>{lang === "zh" ? ABOUT_ZH : ABOUT_EN}</p>
-          <p>{t.gateLine}</p>
-          <p>{lang === "zh" ? FORMULA_ZH : FORMULA_EN}</p>
           {data && (
             <p>{t.dataLine(fmtDateTime(data.generated_at, lang), data.source_items, data.event_count)}</p>
           )}
