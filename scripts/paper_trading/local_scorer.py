@@ -30,6 +30,7 @@ import math
 import os
 import sqlite3
 import sys
+import threading
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -333,6 +334,21 @@ def open_db(tour="atp"):
 # SUPERSEDED (Phase D, D3e, 2026-12-30) by the locked arm below.
 # ---------------------------------------------------------------------------
 
+# Single lock serializing ALL heavy state builds (20-col, locked,
+# frozen): a full-history replay peaks at ~1.1 GB and takes ~35 s
+# on Cloud Run's 1 vCPU / 2 Gi container (max-instances 1), so two
+# concurrent builds -- e.g. an ATP /report and a WTA /report, or
+# a /report racing the 9-minute keepalive -- exceed the memory
+# limit and OOM-kill the container. Seen live 2027-01-02 as 503 /
+# 429 on the keepalive and dropped /report connections. A caller
+# that finds its tour already cached takes the fast path without
+# the lock; on a miss it takes the lock, re-checks the cache, and
+# only then builds, so a concurrent caller waits instead of
+# building in parallel. RLock (not Lock): the build path must
+# never deadlock the process if a future code path re-enters a
+# state getter from inside a build on the same thread.
+_STATE_BUILD_LOCK = threading.RLock()
+
 # Cache of built TwentyColState, keyed by (db path, mtime_ns, size):
 # a full-history replay is ~5 s on the nd-class DB (200,830 matches;
 # measured on the VM 2026-12-30: load 1.8 s + walk 4.6 s), so one
@@ -372,17 +388,24 @@ def get_20col_state(tour="atp", data_dir=None):
     state = _TWENTYCOL_CACHE.get(key)
     if state is not None:
         return state
-    # Keep at most one cached state: a stale DB version must not
-    # linger once ingestion has replaced the file.
-    _TWENTYCOL_CACHE.clear()
-    path = Path(key[0])
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-    try:
-        state = twenty_col.build_state(conn)
-    finally:
-        conn.close()
-    _TWENTYCOL_CACHE[key] = state
-    return state
+    # Serialized build (see _STATE_BUILD_LOCK): a second caller
+    # waits here and re-checks the cache instead of replaying
+    # the same state in parallel.
+    with _STATE_BUILD_LOCK:
+        state = _TWENTYCOL_CACHE.get(key)
+        if state is not None:
+            return state
+        # Keep at most one cached state: a stale DB version must not
+        # linger once ingestion has replaced the file.
+        _TWENTYCOL_CACHE.clear()
+        path = Path(key[0])
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            state = twenty_col.build_state(conn)
+        finally:
+            conn.close()
+        _TWENTYCOL_CACHE[key] = state
+        return state
 
 
 def get_20col_probability(conn, name_a, name_b, surface=None,
@@ -663,17 +686,25 @@ def get_locked_state(tour="atp", data_dir=None):
     state = _LOCKED_CACHE.get(key)
     if state is not None:
         return state
-    # Keep at most one cached state: a stale DB version must not
-    # linger once ingestion has replaced the file.
-    _LOCKED_CACHE.clear()
-    path = Path(key[1])
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-    try:
-        state = mod.build_state(conn, data_dir=data_dir)
-    finally:
-        conn.close()
-    _LOCKED_CACHE[key] = state
-    return state
+    # Serialized build (see _STATE_BUILD_LOCK): a concurrent
+    # caller for the other tour waits here and re-checks the
+    # cache instead of replaying in parallel and OOM-killing
+    # the container.
+    with _STATE_BUILD_LOCK:
+        state = _LOCKED_CACHE.get(key)
+        if state is not None:
+            return state
+        # Keep at most one cached state: a stale DB version must not
+        # linger once ingestion has replaced the file.
+        _LOCKED_CACHE.clear()
+        path = Path(key[1])
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            state = mod.build_state(conn, data_dir=data_dir)
+        finally:
+            conn.close()
+        _LOCKED_CACHE[key] = state
+        return state
 
 
 def get_frozen_state(tour="atp", data_dir=None):
@@ -690,17 +721,24 @@ def get_frozen_state(tour="atp", data_dir=None):
     state = _FROZEN_CACHE.get(key)
     if state is not None:
         return state
-    # Keep at most one cached state: a stale DB version must not
-    # linger once ingestion has replaced the file.
-    _FROZEN_CACHE.clear()
-    path = Path(key[1])
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-    try:
-        state = mod.build_state(conn, data_dir=data_dir)
-    finally:
-        conn.close()
-    _FROZEN_CACHE[key] = state
-    return state
+    # Serialized build (see _STATE_BUILD_LOCK): same reason as
+    # get_locked_state -- a concurrent build would replay in
+    # parallel and risk the container's memory limit.
+    with _STATE_BUILD_LOCK:
+        state = _FROZEN_CACHE.get(key)
+        if state is not None:
+            return state
+        # Keep at most one cached state: a stale DB version must not
+        # linger once ingestion has replaced the file.
+        _FROZEN_CACHE.clear()
+        path = Path(key[1])
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            state = mod.build_state(conn, data_dir=data_dir)
+        finally:
+            conn.close()
+        _FROZEN_CACHE[key] = state
+        return state
 
 
 def get_locked_probability(conn, name_a, name_b, surface=None,
