@@ -211,18 +211,22 @@ const STRINGS = {
 
 // Capsule colors reuse the market-pill palette from the main
 // page (green model pill, blue Polymarket pill); red is new.
-// Capsules are one fixed size: min-width + centred text, so "+1"
-// and "-5" (and any 2-character capsule) render at exactly the
-// same width instead of wobbling per row.
+// Capsules are one fixed size (34x20, flex none), so "+1"
+// and "-5" render identically instead of being stretched by
+// the flex row. (Au, Jan 2 2027: the 44px min-width version
+// still stretched, because min-width only sets a floor.)
 const CAPSULE_BASE = {
   borderRadius: "999px",
   display: "inline-block",
+  flex: "none",
   fontSize: "12px",
   fontWeight: 700,
-  minWidth: "44px",
-  padding: "2px 8px",
+  height: "20px",
+  lineHeight: "20px",
+  padding: "0",
   textAlign: "center",
   whiteSpace: "nowrap",
+  width: "34px",
 };
 const CAPSULE_GOOD = { ...CAPSULE_BASE, background: "#dcfce7", color: "#15803d" };
 const CAPSULE_BAD = { ...CAPSULE_BASE, background: "#fee2e2", color: "#b91c1c" };
@@ -251,8 +255,8 @@ function fmtDate(iso) {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
 }
 
-// Relative time, 1-2 units only (Au, Jan 1 2027): "12m ago",
-// "3h ago", "2d 5h ago". Under a minute is "just now" / "刚刚".
+// Relative time, one unit only (Au, Jan 2 2027): "12m ago",
+// "3h ago", "2d ago". Under a minute is "just now" / "刚刚".
 // The absolute date is still in the Settings data line.
 function fmtRelative(iso, lang) {
   if (!iso) return "-";
@@ -263,17 +267,9 @@ function fmtRelative(iso, lang) {
   if (mins < 1) return zh ? "刚刚" : "just now";
   if (mins < 60) return zh ? `${mins}分钟前` : `${mins}m ago`;
   const hours = Math.floor(mins / 60);
-  if (hours < 24) {
-    const rem = mins % 60;
-    return rem === 0
-      ? zh ? `${hours}小时前` : `${hours}h ago`
-      : zh ? `${hours}小时${rem}分钟前` : `${hours}h ${rem}m ago`;
-  }
+  if (hours < 24) return zh ? `${hours}小时前` : `${hours}h ago`;
   const days = Math.floor(hours / 24);
-  const remH = hours % 24;
-  return remH === 0
-    ? zh ? `${days}天前` : `${days}d ago`
-    : zh ? `${days}天${remH}小时前` : `${days}d ${remH}h ago`;
+  return zh ? `${days}天前` : `${days}d ago`;
 }
 
 function fmtDateTime(iso, lang) {
