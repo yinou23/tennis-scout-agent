@@ -56,17 +56,16 @@ live Dec 27, the WTA French Open match event slug is
 "french-open-sabalenka-vs-swiatek" (no "wta-" prefix), and
 the Nov 15 claim that every slug starts with "atp-" is
 stale anyway (the Dec 27 feed is dominated by "itf-" and
-"utr-" slugs). So a WTA strip cannot be built from names
-alone: get_upcoming_matches(tour="wta") takes a
-player_filter callable (both players must resolve in the
-WTA player table, supplied by the API layer) as the real
-discriminator, with _is_wta_tour_level as the level
-prefilter. Without a player_filter the WTA strip is a
-keyword guess only and may include ATP matches at
-shared-name events; the API layer always passes one. No
-live WTA tour match exists in the feed right now
-(off-season, next matches early January 2027), so the
-WTA strip path is verified by mocked tests, not live.
+"utr-" slugs). So neither strip can be built from names
+alone: get_upcoming_matches takes a player_filter callable
+(both players must resolve in that tour's player table,
+supplied by the API layer) as the real discriminator, with
+the level rule as the prefilter. Without a player_filter a
+strip is a keyword guess only and may include the other
+tour's matches at shared-name events; the API layer always
+passes one. Seen live 2027-01-02: without the filter the
+ATP strip showed WTA ASB Classic qualifiers, and the WTA
+strip returns them (verified live the same day).
 
 Rules, non-negotiable:
   - Read-only. No API key, no wallet, no trading.
@@ -301,13 +300,12 @@ def _safe_fetch_page(args):
 def get_upcoming_matches(http_get=None, limit=MAX_MATCHES, now=None, tour="atp", player_filter=None):
     """Return the soonest upcoming match-winner matches.
 
-    tour selects the tour: "atp" (default) or "wta". For WTA,
-    player_filter is a callable (player_a, player_b) -> bool
-    that returns True only when both players are WTA players
-    (the API layer checks the WTA player table); without it
-    the WTA strip is a keyword guess and may include ATP
-    matches at shared-name events. player_filter is ignored
-    for ATP.
+    tour selects the tour: "atp" (default) or "wta". player_filter
+    is a callable (player_a, player_b) -> bool that returns True
+    only when both players resolve in that tour's player table
+    (the API layer checks it); without it a strip at a
+    shared-name event is a keyword guess and may include the
+    other tour's matches. The API layer always passes one.
 
     Returns a list of at most `limit` dicts, soonest first:
       {
@@ -354,7 +352,7 @@ def get_upcoming_matches(http_get=None, limit=MAX_MATCHES, now=None, tour="atp",
             tournament, player_a, player_b = parsed
             if not is_tour_level(tournament):
                 continue
-            if tour == "wta" and player_filter is not None:
+            if player_filter is not None:
                 try:
                     if not player_filter(player_a, player_b):
                         continue

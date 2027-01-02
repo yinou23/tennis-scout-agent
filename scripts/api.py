@@ -184,31 +184,34 @@ def _get_upcoming_matches(tour="atp"):
     endpoints. A lookup failure is never an endpoint failure,
     it only means the strip shows no upcoming match.
 
-    For tour=wta the Gamma feed carries no WTA/ATP label,
-    so both players are checked against the WTA player
-    table (find_players on the WTA connection) and only a
-    match whose players both resolve there is returned.
-    The connection is opened here and closed before return,
-    so no connection is held across requests.
+    The Gamma feed carries no WTA/ATP label, and a
+    shared-name event (ASB Classic, Australian Open, ...)
+    passes the keyword level rule for either tour, so both
+    players are checked against that tour's player table
+    (find_players on the tour connection) and only a match
+    whose players both resolve there is returned. Without
+    the check the ATP strip showed WTA matches at
+    shared-name events (seen live 2027-01-02: ASB Classic
+    qualifiers in the ATP strip, scored as ATP by the
+    paper-trading snapshot). The connection is opened here
+    and closed before return, so no connection is held
+    across requests.
     """
     try:
-        from db import normalize_tour
+        from db import get_connection, normalize_tour
+        from tennis_tools import find_players
         from upcoming_matches import get_upcoming_matches
     except ImportError:
         return []
     try:
-        if normalize_tour(tour) == "wta":
-            from db import get_connection
-            from tennis_tools import find_players
+        tour = normalize_tour(tour)
+        with get_connection(tour) as conn:
+            def player_filter(player_a, player_b):
+                return bool(find_players(conn, player_a, tour)) and bool(
+                    find_players(conn, player_b, tour)
+                )
 
-            with get_connection("wta") as conn:
-                def player_filter(player_a, player_b):
-                    return bool(find_players(conn, player_a, "wta")) and bool(
-                        find_players(conn, player_b, "wta")
-                    )
-
-                return get_upcoming_matches(tour="wta", player_filter=player_filter)
-        return get_upcoming_matches()
+            return get_upcoming_matches(tour=tour, player_filter=player_filter)
     except Exception:
         return []
 

@@ -420,3 +420,132 @@ def test_match_time_prefers_start_time_over_start_date():
     assert result[0]["start_time"] == "2026-11-15T19:35:00Z"
     assert result[1]["player_a"] == "Nicolas Mejia"
     assert result[1]["start_time"] == "2026-11-16T13:00:00Z"
+
+
+def _atp_only_filter(player_a, player_b):
+    """Stand-in for the API layer's ATP player-table check."""
+    atp = {"Ben Shelton", "Arthur Fils", "Lorenzo Sonego", "Alejandro Tabilo"}
+    return player_a in atp and player_b in atp
+
+
+def _wta_only_filter(player_a, player_b):
+    """Stand-in for the API layer's WTA player-table check."""
+    wta = {"Aryna Sabalenka", "Iga Swiatek", "Mary Stoiana", "Anna Siskova"}
+    return player_a in wta and player_b in wta
+
+
+def test_atp_player_filter_excludes_wta_match_at_shared_name_event():
+    """A WTA match at a shared-name event is not an ATP match.
+
+    "ASB Classic" passes the ATP keyword level rule
+    ("classic"), and the Gamma feed carries no tour label,
+    so without a player filter the ATP strip showed WTA ASB
+    Classic qualifiers (seen live 2027-01-02: Mary Stoiana
+    vs Anna Siskova in the ATP strip, scored as ATP by the
+    paper-trading snapshot). With the ATP player filter the
+    WTA match is dropped and the ATP match stays.
+    """
+    wta = _event(
+        "ASB Classic, Qualification: Mary Stoiana vs Anna Siskova",
+        "2026-11-10T00:05:00Z",
+        [_winner_market(
+            "ASB Classic, Qualification: Mary Stoiana vs Anna Siskova",
+            ["Mary Stoiana", "Anna Siskova"],
+            '["0.655", "0.345"]',
+        )],
+    )
+    atp = _event(
+        "Moselle Open: Ben Shelton vs Arthur Fils",
+        "2026-11-10T00:06:00Z",
+        [_winner_market(
+            "Moselle Open: Ben Shelton vs Arthur Fils",
+            ["Ben Shelton", "Arthur Fils"],
+            '["0.615", "0.385"]',
+        )],
+    )
+    # Without the filter the WTA match passes the keyword
+    # rule: this is the bug, and why the API layer must
+    # always pass a player filter.
+    assert len(get_upcoming_matches(
+        http_get=_payload([wta, atp]), now=_NOW, tour="atp")) == 2
+    result = get_upcoming_matches(
+        http_get=_payload([wta, atp]), now=_NOW, tour="atp",
+        player_filter=_atp_only_filter)
+    assert len(result) == 1
+    assert result[0]["player_a"] == "Ben Shelton"
+
+
+def test_atp_player_filter_applies_before_limit():
+    """The player filter runs during the scan, not after it.
+
+    Five WTA matches would fill the 4-match limit on their
+    own; the two ATP matches behind them must still show.
+    """
+    wta_events = [
+        _event(
+            f"ASB Classic, Qualification: WTA A{i} vs WTA B{i}",
+            f"2026-11-10T00:0{i}:00Z",
+            [_winner_market(
+                f"ASB Classic, Qualification: WTA A{i} vs WTA B{i}",
+                [f"WTA A{i}", f"WTA B{i}"],
+                '["0.5", "0.5"]',
+            )],
+        )
+        for i in range(5)
+    ]
+    atp_events = [
+        _event(
+            "BNP Paribas Nordic Open: Lorenzo Sonego vs Alejandro Tabilo",
+            "2026-11-10T00:06:00Z",
+            [_winner_market(
+                "BNP Paribas Nordic Open: Lorenzo Sonego vs Alejandro Tabilo",
+                ["Lorenzo Sonego", "Alejandro Tabilo"],
+                '["0.52", "0.48"]',
+            )],
+        ),
+        _event(
+            "Moselle Open: Ben Shelton vs Arthur Fils",
+            "2026-11-10T00:07:00Z",
+            [_winner_market(
+                "Moselle Open: Ben Shelton vs Arthur Fils",
+                ["Ben Shelton", "Arthur Fils"],
+                '["0.615", "0.385"]',
+            )],
+        ),
+    ]
+    result = get_upcoming_matches(
+        http_get=_payload(wta_events + atp_events), now=_NOW, tour="atp",
+        player_filter=_atp_only_filter)
+    assert len(result) == 2
+    assert result[0]["tournament"] == "BNP Paribas Nordic Open"
+    assert result[1]["tournament"] == "Moselle Open"
+
+
+def test_wta_player_filter_excludes_atp_match_at_shared_name_event():
+    """Mirror case for the WTA strip: an ATP match at a
+    shared-name event ("Australian Open" passes the WTA
+    keyword rule too) is dropped by the WTA player filter.
+    """
+    atp = _event(
+        "Australian Open: Jannik Sinner vs Carlos Alcaraz",
+        "2026-11-10T00:05:00Z",
+        [_winner_market(
+            "Australian Open: Jannik Sinner vs Carlos Alcaraz",
+            ["Jannik Sinner", "Carlos Alcaraz"],
+            '["0.6", "0.4"]',
+        )],
+    )
+    wta = _event(
+        "ASB Classic: Aryna Sabalenka vs Iga Swiatek",
+        "2026-11-10T00:06:00Z",
+        [_winner_market(
+            "ASB Classic: Aryna Sabalenka vs Iga Swiatek",
+            ["Aryna Sabalenka", "Iga Swiatek"],
+            '["0.55", "0.45"]',
+        )],
+    )
+    result = get_upcoming_matches(
+        http_get=_payload([atp, wta]), now=_NOW, tour="wta",
+        player_filter=_wta_only_filter)
+    assert len(result) == 1
+    assert result[0]["player_a"] == "Aryna Sabalenka"
