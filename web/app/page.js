@@ -76,31 +76,38 @@ const TOUR_DEFAULTS = {
 // generic wireframe portrait, never a broken image. Avatars are
 // static files, not database content: the database holds tennis
 // numbers only.
+// Transparent avatars (RGBA): the "-white.webp" files bake a white
+// background in, which shows as a white disc on the dark page and
+// on the gauge card. The transparent files (Cobolli, Fils, Shelton
+// and the generic fallback were converted from the white files
+// Jan 1 2027, white -> alpha) have no background at all, so the
+// portrait blends into any background. Never point an avatar at
+// a "-white.webp" file again.
 const AVATARS = {
-  Sinner: "/players/sinner-white.webp",
-  Alcaraz: "/players/alcaraz-white.webp",
-  Djokovic: "/players/djokovic-white.webp",
-  Federer: "/players/federer-white.webp",
-  Nadal: "/players/nadal-white.webp",
-  Zverev: "/players/zverev-white.webp",
-  Medvedev: "/players/medvedev-white.webp",
-  Murray: "/players/murray-white.webp",
-  Wawrinka: "/players/wawrinka-white.webp",
-  Thiem: "/players/thiem-white.webp",
-  Tsitsipas: "/players/tsitsipas-white.webp",
-  Rublev: "/players/rublev-white.webp",
-  Ruud: "/players/ruud-white.webp",
-  Fritz: "/players/fritz-white.webp",
-  Shelton: "/players/shelton-white.webp",
-  Tiafoe: "/players/tiafoe-white.webp",
-  Cobolli: "/players/cobolli-white.webp",
-  Fils: "/players/fils-white.webp",
+  Sinner: "/players/sinner-transparent.webp",
+  Alcaraz: "/players/alcaraz-transparent.webp",
+  Djokovic: "/players/djokovic-transparent.webp",
+  Federer: "/players/federer-transparent.webp",
+  Nadal: "/players/nadal-transparent.webp",
+  Zverev: "/players/zverev-transparent.webp",
+  Medvedev: "/players/medvedev-transparent.webp",
+  Murray: "/players/murray-transparent.webp",
+  Wawrinka: "/players/wawrinka-transparent.webp",
+  Thiem: "/players/thiem-transparent.webp",
+  Tsitsipas: "/players/tsitsipas-transparent.webp",
+  Rublev: "/players/rublev-transparent.webp",
+  Ruud: "/players/ruud-transparent.webp",
+  Fritz: "/players/fritz-transparent.webp",
+  Shelton: "/players/shelton-transparent.webp",
+  Tiafoe: "/players/tiafoe-transparent.webp",
+  Cobolli: "/players/cobolli-transparent.webp",
+  Fils: "/players/fils-transparent.webp",
 };
 
 function avatarSrc(name) {
   if (!name) return null;
   const last = String(name).trim().split(/\s+/).pop();
-  return AVATARS[last] || "/players/generic-white.webp";
+  return AVATARS[last] || "/players/generic-transparent.webp";
 }
 
 const STRINGS = {
@@ -137,6 +144,8 @@ const STRINGS = {
     last10Info: "最近 2 个月内的胜率；如果超过 10 场，只算最近 10 场。",
     h2h: "H2H",
     h2hInfo: "两人历史交手的胜负场次。",
+    news: "新闻",
+    newsInfo: "该球员所有新闻事件的分值总和，只做展示：v1 先验分数，不是概率输入。仪表盘是锁仓模型，不会因为这一行改变。",
     marketNote: "市场概率是投注市场投出来的，和模型概率是两回事，只做对照，不混在一起。只读行情，不下单。球员名字后的绿色数字是模型概率；蓝色胶囊是 Polymarket，橙色胶囊是 Kalshi；把鼠标移到球员名字上，可以看到模型和各市场之间最大的差距。",
     marketEmpty: "Polymarket、Kalshi 暂无市场",
     marketPolymarket: "Polymarket",
@@ -203,6 +212,8 @@ const STRINGS = {
     last10Info: "Win rate in the last 2 months; if more than 10 matches, only the last 10 count.",
     h2h: "H2H",
     h2hInfo: "Head-to-head wins for each side.",
+    news: "News",
+    newsInfo: "Total news score for this player, summed over all their events. Display only: v1 priors, not a probability input. The gauge is the locked model only and never changes with this row.",
     marketNote: "Market probabilities come from betting markets. They are separate from the model probability, shown only for comparison. Read-only prices, no trading. The green number after a player's name is the model probability; blue pill is Polymarket, orange pill is Kalshi; hover over a player's name to see the largest gap between the model and any market.",
     marketEmpty: "No markets on Polymarket or Kalshi",
     marketPolymarket: "Polymarket",
@@ -581,6 +592,28 @@ export default function Home() {
   }, []);
   const [marketRefreshFailed, setMarketRefreshFailed] = useState(false);
   const [matches, setMatches] = useState({ status: "idle", rows: [] });
+  // News totals per player (display only): sum of final_score_pp
+  // over all events naming that player, from the static
+  // /news-events.json. Fetched once; a failed fetch leaves the
+  // News row as "-". Never feeds the gauge or any probability.
+  const [newsTotals, setNewsTotals] = useState(null);
+  useEffect(() => {
+    fetch("/news-events.json")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data || !Array.isArray(data.events)) return;
+        const totals = {};
+        for (const ev of data.events) {
+          const pp = Number(ev.final_score_pp);
+          if (!Number.isFinite(pp) || pp === 0) continue;
+          for (const p of ev.players || [ev.player]) {
+            if (p) totals[p] = (totals[p] || 0) + pp;
+          }
+        }
+        setNewsTotals(totals);
+      })
+      .catch(() => {});
+  }, []);
 
   // Upcoming-matches strip: fetched once when the page loads,
   // from the live Polymarket feed, never from the preview's
@@ -893,6 +926,16 @@ export default function Home() {
   const leadRecord = summary ? leadSide(summary.player_a.surface_win_rate, summary.player_b.surface_win_rate) : null;
   const leadRecent = summary ? leadSide(summary.player_a.recent_win_rate, summary.player_b.recent_win_rate) : null;
   const leadH2h = summary ? leadSide(summary.h2h.wins_a, summary.h2h.wins_b) : null;
+  // News totals for the two players in the current matchup.
+  // A player with no scored events shows 0.00pp, not "-", so
+  // "no news" is visible instead of looking like a missing fetch.
+  // null newsTotals (fetch failed / not loaded yet) shows "-".
+  const newsA = summary && newsTotals ? (newsTotals[summary.player_a.name] || 0) : null;
+  const newsB = summary && newsTotals ? (newsTotals[summary.player_b.name] || 0) : null;
+  const fmtNewsPP = (v) => {
+    if (v === null || v === undefined) return "-";
+    return `${v > 0 ? "+" : ""}${Number(v).toFixed(2)}pp`;
+  };
   // Market rows: a venue with no quote shows "no quote" when the
   // other venue has one, and "no market" when neither has one.
   const marketHasAny = market.rows.some((row) => row.prob_a && row.prob_b);
@@ -1132,6 +1175,13 @@ export default function Home() {
                   <td className={`num${leadH2h === "b" ? " lead" : ""}`}>
                     {summary.h2h.wins_b ? `${summary.h2h.wins_b}` : "-"}
                   </td>
+                </tr>
+                <tr>
+                  <td className="num">{fmtNewsPP(newsA)}</td>
+                  <td>
+                    <Tip text={t.newsInfo}>{t.news}</Tip>
+                  </td>
+                  <td className="num">{fmtNewsPP(newsB)}</td>
                 </tr>
               </tbody>
             </table>

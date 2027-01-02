@@ -211,22 +211,29 @@ const STRINGS = {
 
 // Capsule colors reuse the market-pill palette from the main
 // page (green model pill, blue Polymarket pill); red is new.
+// Capsules are one fixed size: min-width + centred text, so "+1"
+// and "-5" (and any 2-character capsule) render at exactly the
+// same width instead of wobbling per row.
 const CAPSULE_BASE = {
   borderRadius: "999px",
+  display: "inline-block",
   fontSize: "12px",
   fontWeight: 700,
+  minWidth: "44px",
   padding: "2px 8px",
+  textAlign: "center",
   whiteSpace: "nowrap",
 };
 const CAPSULE_GOOD = { ...CAPSULE_BASE, background: "#dcfce7", color: "#15803d" };
 const CAPSULE_BAD = { ...CAPSULE_BASE, background: "#fee2e2", color: "#b91c1c" };
-const CAPSULE_LOGGED = { ...CAPSULE_BASE, background: "#dbeafe", color: "#1e40af" };
 const CAPSULE_NONE = { ...CAPSULE_BASE, background: "#f3f4f6", color: "#9ca3af" };
 
+// "Logged only" is not labelled any more (Au, Jan 1 2027):
+// a record-only event gets no capsule at all, just the title
+// and the relative time. Scored events keep "+N" / "-N".
 function capsuleFor(ev, lang) {
-  const t = STRINGS[lang];
   if (ev.performance_channel === "no") {
-    return { style: CAPSULE_LOGGED, text: t.loggedOnly };
+    return { style: null, text: null };
   }
   if (ev.direction > 0) {
     return { style: CAPSULE_GOOD, text: `+${ev.severity}` };
@@ -242,6 +249,31 @@ function fmtDate(iso) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return String(iso).slice(0, 10);
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+}
+
+// Relative time, 1-2 units only (Au, Jan 1 2027): "12m ago",
+// "3h ago", "2d 5h ago". Under a minute is "just now" / "刚刚".
+// The absolute date is still in the Settings data line.
+function fmtRelative(iso, lang) {
+  if (!iso) return "-";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso).slice(0, 10);
+  const mins = Math.max(0, Math.floor((Date.now() - d.getTime()) / 60000));
+  const zh = lang === "zh";
+  if (mins < 1) return zh ? "刚刚" : "just now";
+  if (mins < 60) return zh ? `${mins}分钟前` : `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) {
+    const rem = mins % 60;
+    return rem === 0
+      ? zh ? `${hours}小时前` : `${hours}h ago`
+      : zh ? `${hours}小时${rem}分钟前` : `${hours}h ${rem}m ago`;
+  }
+  const days = Math.floor(hours / 24);
+  const remH = hours % 24;
+  return remH === 0
+    ? zh ? `${days}天前` : `${days}d ago`
+    : zh ? `${days}天${remH}小时前` : `${days}d ${remH}h ago`;
 }
 
 function fmtDateTime(iso, lang) {
@@ -361,9 +393,9 @@ function EventRow({ ev, lang, open, onToggle }) {
           >
             {eventTitle(ev, lang)}
           </span>
-          <span style={cap.style}>{cap.text}</span>
+          {cap.text ? <span style={cap.style}>{cap.text}</span> : null}
           <span style={{ color: "#6b7280", fontSize: "13px", fontWeight: 400, whiteSpace: "nowrap" }}>
-            {fmtDateTime(ev.last_update, lang)}
+            {fmtRelative(ev.last_update, lang)}
           </span>
         </span>
       </summary>

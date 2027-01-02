@@ -15,7 +15,7 @@ main { margin: 0 auto; max-width: 1060px; padding: 28px 16px 56px; }
 .lang-switch .lang-opt.active:hover { background: #4ade80; color: #0f172a; }
 h1 { color: #ffffff; font-size: 32px; line-height: 1.2; margin: 0; }
 .title-agent { color: #4ade80; }
-.dot { border-radius: 50%; display: inline-block; height: 10px; width: 10px; }
+.dot { border-radius: 50%; display: inline-block; height: 14px; width: 14px; }
 .dot-ok { background: #4ade80; }
 .dot-bad { background: #f87171; }
 .dot-pending { background: #94a3b8; }
@@ -67,9 +67,16 @@ section.card ul { margin: 8px 0 0; padding-left: 20px; }
 .market-status { grid-column: 1 / -1; margin: 0; }
 .fav-name { color: #15803d; }
 .lead { color: #15803d; }
-.avatar { border-radius: 50%; display: block; height: 72px; margin: 0 auto 6px; object-fit: cover; width: 72px; }
+/* Avatars are transparent RGBA files with no background, so no
+   mask fade and no background colour: a mask or a white disc
+   would show as a halo on the dark page. The portrait is a
+   circle by its own shape; border-radius only clips the
+   corners of the square file. */
+.avatar { background: transparent; border-radius: 50%; display: block; height: 72px; margin: 0 auto 6px; object-fit: contain; width: 72px; }
 .avatar-flip { transform: scaleX(-1); }
-.avatar-lg { -webkit-mask-image: radial-gradient(circle closest-side, #000 72%, transparent 95%); height: 167px; mask-image: radial-gradient(circle closest-side, #000 72%, transparent 95%); width: 167px; }
+.avatar-lg { align-self: center; height: 167px; width: 167px; }
+.gauge-zone .avatar { align-self: center; }
+.gauge-wrap { align-self: center; }
 .matches { margin-bottom: 20px; margin-top: 20px; }
 .matches-note { color: #94a3b8; font-size: 14px; margin: 4px 0 0; }
 .matches-grid { display: grid; gap: 12px; grid-template-columns: 1fr 1fr; }
@@ -120,7 +127,13 @@ details.card ul { margin: 8px 0 0; padding-left: 20px; }
 }
 @media (max-width: 640px) {
   .form-row { align-items: stretch; flex-direction: column; }
-  .form-row input[type="text"] { width: 100%; }
+  /* Mobile form-row is a column: the base flex "1 1 140px" on the
+     inputs would become a 140px flex-basis in the vertical
+     direction and stretch each name box to hundreds of pixels
+     tall (seen Jan 1 2027 on iPhone). Kill the flex so each
+     input is its natural single-line height. */
+  .form-row input[type="text"] { flex: 0 0 auto; width: 100%; }
+  .dot { height: 16px; width: 16px; }
   .surface-select { min-width: 0; width: 100%; }
   .generate-btn { margin-left: 0; width: 100%; }
   h1 { font-size: 26px; }
